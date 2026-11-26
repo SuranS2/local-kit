@@ -1,0 +1,313 @@
+"""CLI entrypoint (`lk` / `python -m local_kit`) for Orca, Herdr, T3, agy, pi, opencode, claude, codex."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import subprocess
+import sys
+from typing import Any, Dict, List, Optional
+
+from local_kit.config import LocalKitConfig, redact_text
+from local_kit.cpu_rag import CpuRagStore
+from local_kit.llm import ENGLISH_AGENT_SYSTEM_PROMPT, chat_local, check_track_health
+from local_kit.memory import VALID_CATEGORIES, AgentMemoryStore
+from local_kit.tools import analyze_pdf_or_doc, manage_browser_daemon, run_browser_cli, run_cua_cli
+
+
+def _query_gpu_vram() -> Dict[str, Any]:
+    try:
+        proc = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,memory.used,memory.free,memory.total", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            shell=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return {"ok": True, "gpu": proc.stdout.strip()}
+    except Exception:
+        pass
+    return {"ok": False, "gpu": "nvidia-smi unavailable"}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="lk",
+        description="Lightweight local-kit CLI: 4060 8GB Track A/B worker + 8845HS CPU-only RAG + PDF/Browser/CUA.",
+    )
+    parser.add_argument("--track", default=None, help="Override track: a (4B Ollama) or b (Bonsai 27B llama-server).")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("status", help="Show active track health, GPU VRAM, and CPU RAG stats.")
+
+    p_tr = sub.add_parser("track", help="Show or switch default active GPU track (a | b).")
+    p_tr.add_argument("target", nargs="?", choices=["a", "b", "track-a-4b", "track-b-bonsai27b"], help="Track to activate.")
+
+    p_ask = sub.add_parser("ask", help="Run a local GPU task (default: concise English agent handoff, Non-Thinking).")
+    p_ask.add_argument("prompt", help="Task prompt.")
+    p_ask.add_argument("--think", action="store_true", help="Enable thinking mode for deeper local reasoning.")
+    p_ask.add_argument("--korean", action="store_true", help="Request Korean output (e.g. final user display).")
+    p_ask.add_argument("--image", dest="images", action="append", default=[], help="Optional image path (resized <=1024px).")
+
+    p_sens = sub.add_parser("sensitive", help="Process sensitive text/files strictly on-device in English with redaction.")
+    p_sens.add_argument("prompt", help="Prompt or sensitive text.")
+    p_sens.add_argument("--file", dest="files", action="append", default=[], help="Sensitive local file path (repeatable).")
+    p_sens.add_argument("--think", action="store_true")
+
+    p_rag = sub.add_parser("rag", help="8845HS CPU-only Hybrid RAG (BM25 + num_gpu=0 embeddings -> 0 MB VRAM).")
+    rag_sub = p_rag.add_subparsers(dest="rag_cmd", required=True)
+    p_ridx = rag_sub.add_parser("index", help="Index a file or directory on CPU.")
+    p_ridx.add_argument("path", help="File or workspace directory path.")
+    p_ridx.add_argument("--include-sensitive", action="store_true", help="Also index sensitive extensions into redacted local partition.")
+    p_rq = rag_sub.add_parser("query", help="Retrieve Top-K cited chunks on CPU (optionally summarize on local GPU).")
+    p_rq.add_argument("question", help="Search query.")
+    p_rq.add_argument("--top-k", type=int, default=6)
+    p_rq.add_argument("--summarize", action="store_true", help="Synthesize Top-K hits on local GPU with anti-hallucination guard.")
+    p_rq.add_argument("--think", action="store_true")
+    rag_sub.add_parser("stats", help="Show SQLite CPU RAG index counts.")
+
+    p_mem = sub.add_parser("mem", help="Zero-extra-VRAM persistent agent memory & browser site playbooks.")
+    mem_sub = p_mem.add_subparsers(dest="mem_cmd", required=True)
+    p_msave = mem_sub.add_parser("save", help="Save or update a redacted memory entry / site playbook.")
+    p_msave.add_argument("title", help="Short entry title (e.g. 'login-selector-flow').")
+    p_msave.add_argument("content", help="Concise English playbook, decision, or handoff summary.")
+    p_msave.add_argument("--category", default="note", choices=list(VALID_CATEGORIES))
+    p_msave.add_argument("--domain", default="", help="Optional site domain (e.g. 'github.com') for browser playbooks.")
+    p_msave.add_argument("--tag", dest="tags", action="append", default=[], help="Optional tag (repeatable).")
+    p_msave.add_argument("--agent", default="local", help="Source agent name (e.g. carbon, sonnet, lk).")
+    p_mrec = mem_sub.add_parser("recall", help="Hybrid BM25 + CPU vector recall over saved memories.")
+    p_mrec.add_argument("query", help="Search query.")
+    p_mrec.add_argument("--top-k", type=int, default=5)
+    p_mrec.add_argument("--category", default=None, choices=list(VALID_CATEGORIES))
+    p_mrec.add_argument("--domain", default=None)
+    p_mlist = mem_sub.add_parser("list", help="List recent memories.")
+    p_mlist.add_argument("--limit", type=int, default=20)
+    p_mlist.add_argument("--category", default=None, choices=list(VALID_CATEGORIES))
+    p_mlist.add_argument("--domain", default=None)
+    p_mdel = mem_sub.add_parser("delete", help="Delete a memory entry by ID.")
+    p_mdel.add_argument("id", type=int)
+    p_mexp = mem_sub.add_parser("export", help="Export compact MEMORY.md snapshot for Orca/Herdr/T3/agy.")
+    p_mexp.add_argument("--output", default="MEMORY.md")
+    p_mexp.add_argument("--limit", type=int, default=40)
+    mem_sub.add_parser("stats", help="Show agent memory store counts.")
+
+    p_pdf = sub.add_parser("pdf", help="Read/summarize PDF, DOCX, or image locally.")
+    p_pdf.add_argument("file_path", help="Path to PDF/DOCX/image.")
+    p_pdf.add_argument("question", help="Extraction or summary question.")
+    p_pdf.add_argument("--start-page", type=int, default=1)
+    p_pdf.add_argument("--end-page", type=int, default=5)
+    p_pdf.add_argument("--vision", action="store_true", help="Render PDF pages as images for local vision.")
+    p_pdf.add_argument("--think", action="store_true")
+
+    p_br = sub.add_parser("browse", help="Run Playwright ARIA browser turn (auto-reuses CDP daemon if running).")
+    p_br.add_argument("--url", default=None)
+    p_br.add_argument("--actions-json", default=None, help="JSON array of batch browser actions.")
+    p_br.add_argument("--browser", default="auto", choices=["auto", "msedge", "chromium", "edge_cdp"])
+    p_br.add_argument("--visible", action="store_true", help="Show browser window instead of headless.")
+    p_br.add_argument("--cdp-url", default=None)
+    p_br.add_argument("--vision", action="store_true", help="Capture downscaled viewport screenshot.")
+    p_br.add_argument("--task", default=None, help="Optional local LLM summary question over ARIA/screenshot.")
+
+    p_bd = sub.add_parser("browse-daemon", help="Start/check/stop persistent loopback CDP browser (127.0.0.1:9222).")
+    p_bd.add_argument("action", choices=["start", "status", "stop"])
+    p_bd.add_argument("--port", type=int, default=9222)
+    p_bd.add_argument("--browser", default="msedge", choices=["msedge", "chrome"])
+    p_bd.add_argument("--headless", action="store_true")
+
+    p_cua = sub.add_parser("cua", help="Windows UI Automation desktop control (safety-blocked).")
+    p_cua.add_argument("action", choices=["list_windows", "launch_app", "activate", "get_window_state", "click", "type_text", "press_key", "scroll"])
+    p_cua.add_argument("--hwnd", type=int, default=None)
+    p_cua.add_argument("--filter", dest="filter_query", default=None)
+    p_cua.add_argument("--target", default=None)
+    p_cua.add_argument("--element-index", type=int, default=None)
+    p_cua.add_argument("--x", type=int, default=None)
+    p_cua.add_argument("--y", type=int, default=None)
+    p_cua.add_argument("--text", default=None)
+    p_cua.add_argument("--key", default=None)
+    p_cua.add_argument("--delta-y", type=int, default=None)
+    p_cua.add_argument("--vision-question", default=None)
+    return parser
+
+
+def _read_local_files_for_sensitive(files: List[str]) -> str:
+    parts: List[str] = []
+    for f in files:
+        p = pathlib.Path(f).expanduser().resolve()
+        if not p.exists():
+            parts.append(f"--- {p.name}: [Not found] ---")
+            continue
+        if p.suffix.lower() == ".pdf":
+            import fitz
+
+            doc = fitz.open(str(p))
+            txt = "\n".join(page.get_text("text").strip() for page in doc[:8])
+            doc.close()
+        elif p.suffix.lower() == ".docx":
+            import docx
+
+            doc = docx.Document(str(p))
+            txt = "\n".join(para.text for para in doc.paragraphs)
+        else:
+            txt = p.read_text(encoding="utf-8", errors="replace")
+        parts.append(f"--- File: {p.name} ---\n{txt[:12000]}")
+    return "\n\n".join(parts)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cfg = LocalKitConfig.load()
+
+    if args.command == "status":
+        out: Dict[str, Any] = {
+            "ok": True,
+            "active_track": cfg.active_track,
+            "tracks": {name: check_track_health(tr) for name, tr in cfg.tracks.items()},
+            "gpu_vram": _query_gpu_vram(),
+            "cpu_rag": CpuRagStore(cfg).stats(),
+            "agent_memory": AgentMemoryStore(cfg).stats(),
+            "browser_daemon": manage_browser_daemon("status", config=cfg),
+        }
+    elif args.command == "track":
+        if args.target:
+            tr = cfg.set_active_track(args.target)
+            out = {"ok": True, "active_track": tr.name, "backend": tr.backend, "model": tr.model, "base_url": tr.base_url}
+        else:
+            tr = cfg.current_track(args.track)
+            out = {"ok": True, "active_track": tr.name, "backend": tr.backend, "model": tr.model, "base_url": tr.base_url}
+    elif args.command == "ask":
+        sys_p = (
+            "Respond concisely in Korean. Never invent facts outside provided context. Redact any secret as [REDACTED]."
+            if args.korean
+            else ENGLISH_AGENT_SYSTEM_PROMPT
+        )
+        out = chat_local(
+            args.prompt,
+            config=cfg,
+            track_override=args.track,
+            system_prompt=sys_p,
+            image_paths=args.images or None,
+            think=True if args.think else None,
+        )
+    elif args.command == "sensitive":
+        excerpts = _read_local_files_for_sensitive(args.files) if args.files else ""
+        full_prompt = f"{args.prompt}\n\n{excerpts}".strip()
+        out = chat_local(
+            full_prompt,
+            config=cfg,
+            track_override=args.track,
+            system_prompt=ENGLISH_AGENT_SYSTEM_PROMPT,
+            think=True if args.think else False,
+            temperature=0.2,
+        )
+        out["sensitive_isolated"] = True
+    elif args.command == "rag":
+        store = CpuRagStore(cfg)
+        if args.rag_cmd == "index":
+            out = store.index_path(args.path, include_sensitive=args.include_sensitive)
+        elif args.rag_cmd == "stats":
+            out = store.stats()
+        else:
+            out = store.query(args.question, top_k=args.top_k)
+            if args.summarize and out.get("hits"):
+                ctx = "\n\n".join(f"[{h['citation']}]\n{h['excerpt']}" for h in out["hits"])
+                synth_prompt = (
+                    f"Query: {args.question}\n"
+                    "Summarize or answer strictly from the cited excerpts below in concise English. "
+                    "Cite [file:locator] for every claim. Output NOT_FOUND_IN_CONTEXT only if the excerpts do not mention the topic at all.\n\n"
+                    f"{ctx}"
+                )
+                out["local_summary"] = chat_local(
+                    synth_prompt,
+                    config=cfg,
+                    track_override=args.track,
+                    think=True if args.think else False,
+                    temperature=0.2,
+                )
+    elif args.command == "mem":
+        mstore = AgentMemoryStore(cfg)
+        if args.mem_cmd == "save":
+            out = mstore.save(
+                args.title,
+                args.content,
+                category=args.category,
+                domain=args.domain,
+                tags=args.tags,
+                source_agent=args.agent,
+            )
+        elif args.mem_cmd == "recall":
+            out = mstore.recall(
+                args.query,
+                top_k=args.top_k,
+                category=args.category,
+                domain=args.domain,
+            )
+        elif args.mem_cmd == "list":
+            out = mstore.list_recent(limit=args.limit, category=args.category, domain=args.domain)
+        elif args.mem_cmd == "delete":
+            out = mstore.delete(args.id)
+        elif args.mem_cmd == "export":
+            out = mstore.export_markdown(args.output, limit=args.limit)
+        else:
+            out = mstore.stats()
+    elif args.command == "browse-daemon":
+        out = manage_browser_daemon(
+            args.action,
+            port=args.port,
+            browser=args.browser,
+            headless=args.headless,
+            config=cfg,
+        )
+    elif args.command == "pdf":
+        out = analyze_pdf_or_doc(
+            args.file_path,
+            args.question,
+            start_page=args.start_page,
+            end_page=args.end_page,
+            use_vision=args.vision,
+            track_override=args.track,
+            think=True if args.think else None,
+            config=cfg,
+        )
+    elif args.command == "browse":
+        actions = json.loads(args.actions_json) if args.actions_json else None
+        out = run_browser_cli(
+            url=args.url,
+            actions=actions,
+            browser=args.browser,
+            headless=not args.visible,
+            cdp_url=args.cdp_url,
+            use_vision=args.vision,
+            task=args.task,
+            track_override=args.track,
+            config=cfg,
+        )
+    elif args.command == "cua":
+        out = run_cua_cli(
+            args.action,
+            hwnd=args.hwnd,
+            filter_query=args.filter_query,
+            target=args.target,
+            element_index=args.element_index,
+            x=args.x,
+            y=args.y,
+            text=args.text,
+            key=args.key,
+            delta_y=args.delta_y,
+            vision_question=args.vision_question,
+            track_override=args.track,
+            config=cfg,
+        )
+    else:
+        parser.print_help()
+        return 1
+
+    text = json.dumps(out, indent=2, ensure_ascii=False)
+    safe_out, _ = redact_text(text)
+    print(safe_out)
+    return 0 if out.get("ok", True) else 1
