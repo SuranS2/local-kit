@@ -276,7 +276,7 @@ def run_browser_cli(
         aria_text = str(out.get("aria") or out.get("snapshot") or "")[:12000]
         imgs = [screenshot_path] if (screenshot_path and pathlib.Path(screenshot_path).exists()) else None
         llm_res = chat_local(
-            f"Browser URL: {out.get('url', url)}\nTask: {task}\n\nARIA Tree:\n{aria_text}",
+            f"Page Title: {out.get('title', '')}\nBrowser URL: {out.get('final_url', out.get('url', url))}\nTask: {task}\n\nARIA Tree:\n{aria_text}",
             config=cfg,
             track_override=track_override,
             image_paths=imgs,

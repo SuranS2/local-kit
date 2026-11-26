@@ -174,7 +174,7 @@ class CpuRagStore:
         payload = {
             "model": self.config.cpu_rag.embed_model,
             "input": texts,
-            "options": {"num_gpu": 0},
+            "options": {"num_gpu": 0, "num_ctx": 4096},
         }
         try:
             resp = self.embed_post_fn(self.config.cpu_rag.embed_url, payload, 60)
