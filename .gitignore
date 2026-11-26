@@ -1,0 +1,31 @@
+# Local runtime state, SQLite indices, screenshots, browser profiles
+.lk_state/
+.oag_state/
+.edge-profile/
+MEMORY.md
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# Secrets & local environment files
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.sqlite3
+*.db
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
