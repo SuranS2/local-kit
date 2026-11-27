@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import pathlib
+import time
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional
 
@@ -137,6 +138,38 @@ def check_track_health(track: TrackConfig) -> Dict[str, Any]:
         return {"ok": False, "track": track.name, "backend": "llama_server", "url": track.base_url, "error": safe_err}
 
 
+def _extract_metrics(backend: str, resp: Dict[str, Any], wall_s: float) -> Dict[str, Any]:
+    """Normalize prompt/completion token counts and tok/s across Ollama and llama-server."""
+    if backend == "ollama":
+        pt = int(resp.get("prompt_eval_count") or 0)
+        ct = int(resp.get("eval_count") or 0)
+        p_ns = int(resp.get("prompt_eval_duration") or 0)
+        e_ns = int(resp.get("eval_duration") or 0)
+        load_ns = int(resp.get("load_duration") or 0)
+        return {
+            "prompt_tokens": pt,
+            "completion_tokens": ct,
+            "prefill_tok_s": round(pt / (p_ns / 1e9), 1) if p_ns > 0 and pt > 0 else None,
+            "decode_tok_s": round(ct / (e_ns / 1e9), 1) if e_ns > 0 and ct > 0 else None,
+            "load_s": round(load_ns / 1e9, 3),
+            "wall_s": round(wall_s, 3),
+        }
+    usage = resp.get("usage") or {}
+    timings = resp.get("timings") or {}
+    pt = int(usage.get("prompt_tokens") or timings.get("prompt_n") or 0)
+    ct = int(usage.get("completion_tokens") or timings.get("predicted_n") or 0)
+    p_ms = float(timings.get("prompt_ms") or 0.0)
+    e_ms = float(timings.get("predicted_ms") or 0.0)
+    return {
+        "prompt_tokens": pt,
+        "completion_tokens": ct,
+        "prefill_tok_s": round(timings["prompt_per_second"], 1) if timings.get("prompt_per_second") else (round(pt / (p_ms / 1000.0), 1) if p_ms > 0 and pt > 0 else None),
+        "decode_tok_s": round(timings["predicted_per_second"], 1) if timings.get("predicted_per_second") else (round(ct / (e_ms / 1000.0), 1) if e_ms > 0 and ct > 0 else None),
+        "load_s": 0.0,
+        "wall_s": round(wall_s, 3),
+    }
+
+
 def chat_local(
     prompt: str,
     *,
@@ -162,6 +195,7 @@ def chat_local(
         for img in limited_images
     ]
 
+    t0 = time.perf_counter()
     try:
         if track.backend == "ollama":
             url = track.base_url.rstrip("/") + "/api/chat"
@@ -210,6 +244,8 @@ def chat_local(
             choices = resp.get("choices") or []
             raw_text = str((choices[0].get("message") or {}).get("content", "")).strip() if choices else ""
 
+        wall_s = time.perf_counter() - t0
+        metrics = _extract_metrics(track.backend, resp, wall_s)
         if not raw_text:
             return {
                 "ok": False,
@@ -217,6 +253,7 @@ def chat_local(
                 "track": track.name,
                 "backend": track.backend,
                 "model": track.model,
+                "metrics": metrics,
                 "error": "Local model returned an empty response.",
             }
         safe_text, redacted = redact_text(raw_text)
@@ -227,6 +264,7 @@ def chat_local(
             "model": track.model,
             "think": use_think,
             "images_sent": len(encoded_images),
+            "metrics": metrics,
             "response": safe_text,
             "redacted_rules": redacted,
         }

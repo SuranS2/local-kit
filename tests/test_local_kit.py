@@ -163,12 +163,23 @@ class TestTrackABAndVisionWindow(unittest.TestCase):
         def fake_post(url, payload, timeout):
             captured.append((url, payload))
             if url.endswith("/api/chat"):
-                return {"message": {"content": "Summary ok; secret=sk-proj-1234567890abcdefghijklmnop"}}
-            return {"choices": [{"message": {"content": "Bonsai response ok"}}]}
+                return {
+                    "message": {"content": "Summary ok; secret=sk-proj-1234567890abcdefghijklmnop"},
+                    "prompt_eval_count": 100,
+                    "prompt_eval_duration": 100_000_000,
+                    "eval_count": 20,
+                    "eval_duration": 400_000_000,
+                }
+            return {
+                "choices": [{"message": {"content": "Bonsai response ok"}}],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 30},
+                "timings": {"prompt_per_second": 2400.0, "predicted_per_second": 75.0},
+            }
 
         res_a = chat_local("Summarize", config=cfg, track_override="a", http_post_fn=fake_post)
         self.assertTrue(res_a["ok"])
         self.assertEqual(res_a["backend"], "ollama")
+        self.assertEqual(res_a["metrics"]["decode_tok_s"], 50.0)
         self.assertFalse(res_a["think"])
         self.assertNotIn("sk-proj-1234567890", res_a["response"])
         self.assertEqual(captured[0][1]["options"]["num_ctx"], 32768)
@@ -176,6 +187,7 @@ class TestTrackABAndVisionWindow(unittest.TestCase):
         res_b = chat_local("Debug code", config=cfg, track_override="b", think=True, http_post_fn=fake_post)
         self.assertTrue(res_b["ok"])
         self.assertEqual(res_b["backend"], "llama_server")
+        self.assertEqual(res_b["metrics"]["decode_tok_s"], 75.0)
         self.assertTrue(captured[1][1]["chat_template_kwargs"]["enable_thinking"])
         self.assertEqual(captured[1][1]["min_p"], 0.0)
 

@@ -13,8 +13,8 @@
       "backend": "llama_server",
       "base_url": "http://127.0.0.1:8080/v1",
       "model": "bonsai-2.5-27b",
-      "num_ctx": 16384,
-      "vision_supported": true,
+      "num_ctx": 8192,
+      "vision_supported": false,
       "mmproj_cpu_only": true,
       "default_think": false
     }

@@ -6,11 +6,13 @@
   (`mmproj-Q8_0.gguf`) to 8845HS CPU RAM (`--no-mmproj-offload`) so VRAM stays inside 8GB.
 #>
 param(
-    [string]$LlamaServerExe = "llama-server.exe",
-    [Parameter(Mandatory = $true)][string]$ModelPath,
-    [string]$MmprojPath = "",
-    [int]$ContextSize = 16384,
-    [int]$Port = 8080
+    [string]$LlamaServerExe = "C:\models\bonsai\bin\llama-server.exe",
+    [string]$ModelPath = "C:\models\bonsai\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+    [string]$MmprojPath = "C:\models\bonsai\Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf",
+    [int]$ContextSize = 8192,
+    [int]$Port = 8080,
+    [switch]$EnableVision,
+    [switch]$DisableMtp
 )
 
 # Stop any loaded Ollama GPU model first to free full 8GB VRAM
@@ -34,9 +36,13 @@ $argsList = @(
     "--port", "$Port"
 )
 
-if ($MmprojPath -and (Test-Path $MmprojPath)) {
+if ($EnableVision -and $MmprojPath -and (Test-Path $MmprojPath)) {
     $argsList += @("--mmproj", $MmprojPath, "--no-mmproj-offload")
-    Write-Host "Vision projector enabled on 8845HS CPU (--no-mmproj-offload): $MmprojPath" -ForegroundColor Cyan
+    Write-Host "Vision projector enabled on 8845HS CPU (--no-mmproj-offload; may spill on 8GB desktop): $MmprojPath" -ForegroundColor Yellow
+}
+if (-not $DisableMtp) {
+    $argsList += @("--spec-type", "draft-mtp", "--spec-draft-n-min", "0", "--spec-draft-n-max", "3", "--spec-draft-p-min", "0")
+    Write-Host "MTP speculative drafting enabled (--spec-type draft-mtp, n_max=3)" -ForegroundColor Cyan
 }
 
 Write-Host "Starting Track B (Bonsai 2.5 27B) on http://127.0.0.1:$Port/v1 ..." -ForegroundColor Green
