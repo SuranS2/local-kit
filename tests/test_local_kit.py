@@ -232,6 +232,20 @@ class TestTrackABAndVisionWindow(unittest.TestCase):
         self.assertEqual(res_4b["track"], "magnitude-4b")
         self.assertEqual(captured[2][1]["min_p"], 0.0)
         self.assertNotIn("logit_bias", captured[2][1])
+        self.assertNotIn("response_format", captured[2][1])
+
+        # Structured JSON grammar enforcement (json_mode + custom json_schema)
+        res_json = chat_local("Extract JSON", config=cfg, json_mode=True, http_post_fn=fake_post)
+        self.assertTrue(res_json["ok"])
+        self.assertEqual(captured[3][1]["response_format"], {"type": "json_object"})
+
+        schema_fmt = {
+            "type": "json_schema",
+            "json_schema": {"name": "tasks", "strict": True, "schema": {"type": "object"}},
+        }
+        res_schema = chat_local("Extract schema", config=cfg, response_format=schema_fmt, http_post_fn=fake_post)
+        self.assertTrue(res_schema["ok"])
+        self.assertEqual(captured[4][1]["response_format"], schema_fmt)
 
         def offline_post(url, payload, timeout):
             raise ConnectionError("connection refused")

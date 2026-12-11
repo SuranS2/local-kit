@@ -42,13 +42,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="Show active track health, GPU VRAM, and CPU RAG stats.")
 
-    p_tr = sub.add_parser("track", help="Show or switch default active GPU track (a | b).")
-    p_tr.add_argument("target", nargs="?", choices=["a", "b", "track-a-4b", "track-b-bonsai27b"], help="Track to activate.")
+    p_tr = sub.add_parser("track", help="Show or switch default active GPU track (e.g. 2.65 | 3.17 | 4b).")
+    p_tr.add_argument("target", nargs="?", help="Track name or alias (basalt-2.65, basalt-3.17, magnitude-4b, 2.65, 3.17, 4b).")
 
     p_ask = sub.add_parser("ask", help="Run a local GPU task (default: concise English agent handoff, Non-Thinking).")
     p_ask.add_argument("prompt", help="Task prompt.")
     p_ask.add_argument("--think", action="store_true", help="Enable thinking mode for deeper local reasoning.")
     p_ask.add_argument("--korean", action="store_true", help="Request Korean output (e.g. final user display).")
+    p_ask.add_argument("--json", dest="json_mode", action="store_true", help="Enforce strict JSON object output via engine grammar.")
+    p_ask.add_argument("--json-schema", default=None, help="JSON schema string or file path for strict structured output.")
     p_ask.add_argument("--image", dest="images", action="append", default=[], help="Optional image path (resized <=1024px).")
 
     p_sens = sub.add_parser("sensitive", help="Process sensitive text/files strictly on-device in English with redaction.")
@@ -186,6 +188,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             if args.korean
             else ENGLISH_AGENT_SYSTEM_PROMPT
         )
+        resp_fmt: Optional[Dict[str, Any]] = None
+        if args.json_schema:
+            schema_arg = args.json_schema.strip()
+            schema_path = pathlib.Path(schema_arg)
+            schema_obj = (
+                json.loads(schema_path.read_text(encoding="utf-8"))
+                if schema_path.is_file()
+                else json.loads(schema_arg)
+            )
+            resp_fmt = {
+                "type": "json_schema",
+                "json_schema": {"name": "structured_output", "strict": True, "schema": schema_obj},
+            }
         out = chat_local(
             args.prompt,
             config=cfg,
@@ -193,6 +208,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             system_prompt=sys_p,
             image_paths=args.images or None,
             think=True if args.think else None,
+            json_mode=bool(args.json_mode),
+            response_format=resp_fmt,
         )
     elif args.command == "sensitive":
         excerpts = _read_local_files_for_sensitive(args.files) if args.files else ""

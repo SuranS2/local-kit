@@ -181,6 +181,8 @@ def chat_local(
     image_paths: Optional[List[str]] = None,
     think: Optional[bool] = None,
     temperature: float = 0.3,
+    json_mode: bool = False,
+    response_format: Optional[Dict[str, Any]] = None,
     http_post_fn: Optional[HttpPostFn] = None,
 ) -> Dict[str, Any]:
     """Send a local chat/vision request to Track A (Ollama) or Track B (llama-server), fail-closed."""
@@ -218,6 +220,8 @@ def chat_local(
                     "num_ctx": track.num_ctx,
                 },
             }
+            if response_format is not None or json_mode:
+                payload["format"] = "json"
             resp = poster(url, payload, 180)
             raw_text = str(resp.get("message", {}).get("content", "")).strip()
         else:
@@ -245,6 +249,10 @@ def chat_local(
             }
             if track.logit_bias:
                 payload["logit_bias"] = dict(track.logit_bias)
+            if response_format is not None:
+                payload["response_format"] = dict(response_format)
+            elif json_mode:
+                payload["response_format"] = {"type": "json_object"}
             resp = poster(url, payload, 180)
             choices = resp.get("choices") or []
             raw_text = str((choices[0].get("message") or {}).get("content", "")).strip() if choices else ""
