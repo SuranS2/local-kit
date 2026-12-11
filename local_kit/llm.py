@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import pathlib
+import subprocess
 import time
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional
@@ -172,6 +173,61 @@ def _extract_metrics(backend: str, resp: Dict[str, Any], wall_s: float) -> Dict[
     }
 
 
+def ensure_other_gpu_model_unloaded(target_track: TrackConfig, cfg: LocalKitConfig) -> List[str]:
+    """Unload competing local GPU models without stopping any daemon server."""
+    unloaded: List[str] = []
+    for name, other in cfg.tracks.items():
+        if name == target_track.name or other.base_url == target_track.base_url:
+            continue
+        validate_loopback_url(other.base_url, f"tracks.{name}.base_url")
+        # Basalt-Ada / llama-server: check /health and POST /unload (server stays alive)
+        if ":18080" in other.base_url or "basalt" in name.lower():
+            root = other.base_url.rstrip("/")
+            if root.endswith("/v1"):
+                root = root[:-3]
+            try:
+                with urllib.request.urlopen(urllib.request.Request(root + "/health", method="GET"), timeout=2) as r:
+                    health = json.loads(r.read().decode("utf-8", errors="replace"))
+                if health.get("loaded") or health.get("loading"):
+                    req = urllib.request.Request(
+                        root + "/unload",
+                        data=b"{}",
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=15):
+                        pass
+                    unloaded.append(name)
+            except Exception:
+                pass
+        # Magnitude (:10100): unload active model via `magnitude models stop` (daemon stays alive)
+        elif ":10100" in other.base_url or "magnitude" in name.lower():
+            # Skip if target Basalt is already loaded (0ms fast path)
+            if ":18080" in target_track.base_url or "basalt" in target_track.name.lower():
+                troot = target_track.base_url.rstrip("/")
+                if troot.endswith("/v1"):
+                    troot = troot[:-3]
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(troot + "/health", method="GET"), timeout=2) as r:
+                        if json.loads(r.read().decode("utf-8", errors="replace")).get("loaded"):
+                            continue
+                except Exception:
+                    pass
+            try:
+                p = subprocess.run(
+                    ["magnitude.exe", "models", "stop"],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    shell=False,
+                )
+                if p.returncode == 0:
+                    unloaded.append(name)
+            except Exception:
+                pass
+    return unloaded
+
+
 def chat_local(
     prompt: str,
     *,
@@ -191,6 +247,8 @@ def chat_local(
     use_think = track.default_think if think is None else bool(think)
     sys_msg = system_prompt or ENGLISH_AGENT_SYSTEM_PROMPT
     poster = http_post_fn or _default_http_post
+    if http_post_fn is None:
+        ensure_other_gpu_model_unloaded(track, cfg)
 
     # Keep only latest max_images_in_context screenshots to protect 8GB VRAM
     limited_images = (image_paths or [])[-cfg.vision.max_images_in_context :] if image_paths else []
