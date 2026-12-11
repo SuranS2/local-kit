@@ -230,7 +230,7 @@ class TestTrackABAndVisionWindow(unittest.TestCase):
         self.assertTrue(res_4b["ok"])
         self.assertEqual(res_4b["track"], "magnitude-4b")
         self.assertEqual(cfg.current_track("4b").num_ctx, 32768)
-        self.assertEqual(cfg.current_track("2.65").num_ctx, 65536)
+        self.assertEqual(cfg.current_track("2.65").num_ctx, 98304)
         self.assertEqual(captured[2][1]["min_p"], 0.0)
         self.assertNotIn("logit_bias", captured[2][1])
         self.assertNotIn("response_format", captured[2][1])

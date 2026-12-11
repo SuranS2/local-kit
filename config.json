@@ -5,7 +5,7 @@
       "backend": "openai",
       "base_url": "http://127.0.0.1:18080/v1",
       "model": "qwen4-2.65",
-      "num_ctx": 65536,
+      "num_ctx": 98304,
       "vision_supported": true,
       "default_think": false,
       "min_p": 0.05,
