@@ -1,6 +1,6 @@
 ---
 name: hybrid-orchestration
-description: Orchestrate Gemini 4 Carbon/Neon (main orchestrator), Claude Sonnet 5.5/Neon/Hydrogen (workers via bounded agy -p/acp), and local-kit CLI (lk: 4060 8GB single GPU + 8845HS CPU-only RAG/Memory/PDF/Browser/CUA) inside Orca, Herdr, T3 Code, pi, or opencode.
+description: "Orchestrate Gemini 4 Carbon/Neon (main orchestrator), Claude Sonnet 5.5/Neon/Hydrogen (workers via bounded agy -p/acp), and local-kit CLI (lk: 4060 8GB single GPU + 8845HS CPU-only RAG/Memory/PDF/Browser/CUA) inside Orca, Herdr, T3 Code, pi, or opencode."
 ---
 
 # Hybrid Orchestration Playbook (Orca · Herdr · `agy` · `lk`)
@@ -9,9 +9,22 @@ description: Orchestrate Gemini 4 Carbon/Neon (main orchestrator), Claude Sonnet
 
 | Layer | Model / Tool | Role |
 | :--- | :--- | :--- |
-| **Main Orchestrator** | `gemini-4-carbon-high` (`gemini-pro-orchestrator`)<br>`gemini-4-neon-high` (`gemini-pro-orchestrator-neon`) | Architecture, task decomposition, worktree coordination, final diff review |
-| **Frontier Workers** | `claude-sonnet-5-5-high` / `medium`<br>`gemini-4-neon-medium`<br>`gemini-4-hydrogen-high` / `medium` | Multi-file implementation, complex debugging, fast execution loops (`hydrogen`) |
-| **Local Support & High-Token Offload** | `lk` CLI (`local-kit`)<br>GPU: `qwen4b-agent` (Track A) or `bonsai-2.5-27b` (Track B)<br>CPU: Hybrid RAG + Agent Memory (`num_gpu=0`, 0 MB VRAM) | Sensitive data/files, PDF/doc reading, codebase RAG, browser playbooks & persistent CDP automation, Windows CUA |
+| **Main Orchestrator** | `gemini-4-carbon-high` (`gemini-pro-orchestrator`)<br>`gemini-4-neon-high` (`gemini-pro-orchestrator-neon`) | Architecture, final diff review, high-stakes Korean prose & fact verification (1–2 turns max) |
+| **Frontier Workers & Subagents** | `claude-sonnet-5-5-high` / `medium`<br>`gemini-4-neon-medium`<br>`gemini-4-hydrogen-{low,medium,high,xhigh}` (Flash tier in `agy models`)<br>`invoke_subagent`: `flash` (default `browser`), `flash_lite` (trivial readouts), `pro` | Multi-file implementation (`sonnet`), fast analysis (`hydrogen-low`/`medium`), SPA browser turns (`browser` `flash` + compact JSON) |
+| **Optimal Local & Deterministic Layer (`$0` cloud)** | Deterministic Python scripts + `recruiter_v1_fill.js` (Playwright) + `ast-grep`/`rg`/`fd`<br>`lk` CLI (`local-kit`) + `pi` (`basalt` default)<br>**Default (`basalt-2.65`):** `Basalt-Ada Qwen4-35B-A3B EXL3-2.65` (`96K` elastic `k8v4`, `DFlash2`, `--vision dynamic`, `idle-unload 300s`, `:8080/v1`, `10/10` v3 coding, `0` SSD, Hanzi `logit_bias`)<br>**HQ Swap (`basalt-3.17`):** `EXL3-3.17` on-demand auto-swap (`29/32` v3 #1, `0` CJK leak)<br>**Fast/CUA (`magnitude-4b`):** `Magnitude Qwen3.5-4B` (`UD-Q6_K_XL` + `DFlash`, `48K`, `:10100/inference/v1`, `162~370 tok/s`)<br>**CPU-Only (`0 MB VRAM`):** Ollama `qwen3-embedding:0.6b` + incremental SQLite FTS5 Hybrid RAG & Agent Memory | Structured field/date/cert extraction (Python, zero hallucination), `<=2KB` DOM pruning & deterministic SPA fills, rapid CUA/triage (`magnitude-4b`), high-accuracy PDF/sensitive/coding (`basalt-2.65` / `3.17`) |
+
+## 1.5 Local Model Selection & Web Routing Matrix
+
+Single 8 GB GPU rule: run **one** GPU track at a time (default to **Track B** as single all-in-one workhorse; switch to **Track A** when RAM is tight or rapid multi-step vision CUA is needed). Always keep CPU `qwen3-embedding:0.6b` (`num_gpu=0`) running alongside either track.
+
+| Task Type (Web / Local) | Chosen Route | Why (Measured G14 Rule) |
+| :--- | :--- | :--- |
+| **Repetitive / Known SPA Forms** (`recruiter.co.kr`, login/form autofill) | **Deterministic Playwright** (`recruiter_v1_fill.js` over CDP) | `0` LLM calls, `2~3s` for dozens of fields, zero hallucination. Never use an LLM where a selector script works. |
+| **Multi-Step Rapid Web CUA / UI Clicking** (10+ visual turns, fast ARIA+screenshot navigation, tight RAM) | **Track A** (`Magnitude 4B`, `48K`) | **`0.99s`/turn** Edge CUA (`4.6×` faster than Track B), `195~248 tok/s`, leaves `10+ GB` free RAM. |
+| **Simple Text Triage / RAG Summarization / File Lookup / Basic CLI** | **Track A** (`Magnitude 4B`, `48K`) or **Track B** (`reasoning_effort: "none"`) | Track A answers in `0.2~1.5s`; if Track B is already loaded, keep Track B with `reasoning_effort: "none"` to avoid switching overhead. |
+| **Dense Web Tables / Captcha-Free Complex UI / High-Density PDF & Screenshots** (`lk pdf --vision`, `.hwp`/`.docx`/resumes) | **Track B** (`Basalt-Ada Qwen4`, `64K`) | `100%` vision accuracy (`5.5s` PDF, `4.6s` CUA); Track A misses small keys/dense table cells. |
+| **Sensitive Local Docs & Code Analysis (`lk sensitive`), 1–3 File Coding Slices (`pi-worker`), 32K–96K Long Context** | **Basalt-Ada (`qwen4-2.65` / `3.17`, `96K`)** | `10/10` v3 coding, `0` SSD spill, `28~34s` 64K prefill (128K verified `80 tok/s`); 4B fails edge-case coding (`1/10`). |
+| **Complex Multi-File Architecture / Final Diff Review / High-Stakes Korean Prose** | **Cloud Frontier** (`Carbon`/`Neon High`, `Sonnet 5.5`) | Local tracks hand off concise English briefs only; never delegate ambiguous multi-file design to local models. |
 
 ## 2. Language & Token Economy Rule
 
@@ -24,11 +37,13 @@ description: Orchestrate Gemini 4 Carbon/Neon (main orchestrator), Claude Sonnet
 2. **Bounded `agy -p` Only (No Infinite Loops)**: Always pass `--print-timeout` (e.g. `180s`) and attach the prompt directly to `-p` (`--model ... -p "<brief>"`). Never run unattended infinite retry/polling loops on `agy` or `agy acp`.
    - Complex patch worker: `agy --model claude-sonnet-5-5-high --mode=accept-edits --print-timeout 180s -p "<concise English brief>"`
    - Fast analysis/test worker: `agy --model gemini-4-hydrogen-high --mode=plan --print-timeout 120s -p "<concise English brief>"`
-3. **Anti-Hallucination RAG Rule**: Use `lk rag query` to locate exact `file:Lstart-Lend` or `doc.pdf:p.N` citations first; always read the exact source lines before editing code.
+3. **Anti-Hallucination & Optimal-Local Split Rule**:
+   - **Never load raw large profiles/docs (~89KB) into frontier context** and **never rely on 4B alone for structured facts** (dates, grades, org names, char counts). Extract exact fields with deterministic Python / `lk rag query` (`file:Lstart-Lend`), and use `qwen4b-agent` only for unstructured triage/summarization.
+   - **Avoid burning high-tier tokens on 100+ DOM steps**: Use deterministic Playwright adapters (`recruiter_v1_fill.js` over loopback CDP) first, or `browser` subagent (`Model: "flash"`) with pre-extracted compact JSON; reserve `Neon High` / `Carbon High` strictly for architecture, essays, and final verification.
 
 ## 4. `lk` Local Worker, Memory & Browser Commands
 
-- `lk status` — Check active track (Track A 4B vs Track B Bonsai 27B), VRAM, CPU RAG, Memory, and CDP browser daemon.
+- `lk status` — Check active track (Track A `Magnitude 4B` vs Track B `Basalt-Ada Qwen4`), VRAM, CPU RAG, Memory, and CDP browser daemon.
 - `lk rag index <dir-or-file>` / `lk rag query "<q>" --top-k 6 --summarize` — CPU-only BM25 + vector search (0 MB VRAM) with strict `[file:locator]` citations.
 - `lk mem recall "<topic>" [--category playbook] [--domain example.com]` — Recall verified browser selectors, decisions, or cross-worker handoffs (0 MB extra VRAM).
 - `lk mem save "<title>" "<concise English note>" --category playbook --domain example.com` — Persist working site selectors or handoff notes (auto-redacted).
@@ -38,4 +53,6 @@ description: Orchestrate Gemini 4 Carbon/Neon (main orchestrator), Claude Sonnet
 - `lk cua <action> [--hwnd <id>] [--vision-question "<q>"]` — Safety-blocked Windows UIA desktop automation.
 - `lk pdf <file.pdf> "<question>" --start-page 1 --end-page 5 [--vision]` — Local PDF/DOCX/image analysis.
 - `lk sensitive "<question>" --file <path>` — Fail-closed local English summary with deterministic secret/PII redaction.
-- `lk ask "<prompt>" [--think] [--track a|b]` — Direct local GPU task (default Non-Thinking English).
+- `lk ask "<prompt>" [--think]` — Direct local GPU task (Track A `48K` or Track B `64K`, default Non-Thinking / `reasoning_effort: "none"` English).
+- `pi-worker "<prompt>" [-PromptFile <path>] [-TimeoutSec 45] [-OutJson <path>]` — Bounded Windows wrapper for `pi` targeting the active local OpenAI endpoint (`:10100/inference/v1` Track A or `:8080/v1` Track B) with stdin closed and `--offline --no-mcp --no-skills --no-extensions --mode json`.
+- `node C:\dev\local-kit\playbooks\recruiter_v1_fill.js --mode prune|fill --cdp-url http://127.0.0.1:9222 [--spec <json>] [--out <json>]` — Deterministic `recruiter.co.kr` v1 SPA adapter: `<=2KB` visible form pruner, `pressSequentially` + Playwright `.click()` autocomplete, `[role="dialog"]` address modal, hard final-submit denylist (`final_submit_clicked: false`), and JSON save verification (`put_status`, `toast_saved`, `verified_fields`). Never trust 4B prose for submission status.

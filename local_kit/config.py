@@ -56,17 +56,19 @@ def redact_text(text: str) -> Tuple[str, List[str]]:
 @dataclass
 class TrackConfig:
     name: str
-    backend: str  # "ollama" | "llama_server"
+    backend: str  # "ollama" | "llama_server" | "openai"
     base_url: str
     model: str
-    num_ctx: int = 32768
+    num_ctx: int = 98304
     vision_supported: bool = True
     mmproj_cpu_only: bool = False
     default_think: bool = False
+    min_p: float = 0.05
+    logit_bias: Dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         validate_loopback_url(self.base_url, f"tracks.{self.name}.base_url")
-        if self.backend not in ("ollama", "llama_server"):
+        if self.backend not in ("ollama", "llama_server", "openai"):
             raise ValueError(f"Unsupported backend {self.backend!r}")
 
 
@@ -110,7 +112,22 @@ class LocalKitConfig:
 
     def current_track(self, override: Optional[str] = None) -> TrackConfig:
         key = (override or self.active_track).strip()
-        aliases = {"a": "track-a-4b", "4b": "track-a-4b", "b": "track-b-bonsai27b", "bonsai": "track-b-bonsai27b", "27b": "track-b-bonsai27b"}
+        aliases = {
+            "2.65": "basalt-2.65",
+            "265": "basalt-2.65",
+            "basalt": "basalt-2.65",
+            "default": "basalt-2.65",
+            "3.17": "basalt-3.17",
+            "317": "basalt-3.17",
+            "hq": "basalt-3.17",
+            "4b": "magnitude-4b" if "magnitude-4b" in self.tracks else "track-a-4b",
+            "a": "magnitude-4b" if "magnitude-4b" in self.tracks else "track-a-4b",
+            "fast": "magnitude-4b" if "magnitude-4b" in self.tracks else "track-a-4b",
+            "magnitude": "magnitude-4b" if "magnitude-4b" in self.tracks else "track-a-4b",
+            "b": "track-b-bonsai27b",
+            "bonsai": "track-b-bonsai27b",
+            "27b": "track-b-bonsai27b",
+        }
         key = aliases.get(key.lower(), key)
         if key not in self.tracks:
             raise ValueError(f"Unknown track {key!r}; available: {sorted(self.tracks.keys())}")
@@ -153,7 +170,7 @@ class LocalKitConfig:
                 "backend": "ollama",
                 "base_url": "http://127.0.0.1:11434",
                 "model": "qwen4b-agent",
-                "num_ctx": 32768,
+                "num_ctx": 65536,
                 "vision_supported": True,
                 "default_think": False,
             },

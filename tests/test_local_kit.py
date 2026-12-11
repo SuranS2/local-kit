@@ -88,6 +88,42 @@ class TestCpuRag(unittest.TestCase):
         self.assertEqual(q["retrieval_mode"], "cpu-bm25")
         self.assertEqual(q["hit_count"], 1)
 
+    def test_cpu_rag_incremental_skip_prune_and_korean_fts(self) -> None:
+        f1 = self.root / "auth.py"
+        f2 = self.root / "temp.py"
+        f1.write_text("# 인증 토큰 검증 로직\nclass TokenBucket:\n    pass\n", encoding="utf-8")
+        f2.write_text("def temporary_helper():\n    return 1\n", encoding="utf-8")
+
+        calls = []
+
+        def fake_embed(url, payload, timeout):
+            calls.append(len(payload["input"]))
+            return {"embeddings": [[1.0, 0.0] for _ in payload["input"]]}
+
+        store = CpuRagStore(self.cfg, embed_post_fn=fake_embed)
+        r1 = store.index_path(str(self.root))
+        self.assertEqual(r1["indexed_files"], 2)
+        self.assertEqual(r1["skipped_files"], 0)
+        first_calls = len(calls)
+
+        # Second index with no changes -> skips both files, zero extra embed calls
+        r2 = store.index_path(str(self.root))
+        self.assertEqual(r2["indexed_files"], 0)
+        self.assertEqual(r2["skipped_files"], 2)
+        self.assertEqual(len(calls), first_calls)
+
+        # Delete temp.py -> pruned automatically on next directory index
+        f2.unlink()
+        r3 = store.index_path(str(self.root))
+        self.assertEqual(r3["pruned_files"], 1)
+        self.assertEqual(r3["skipped_files"], 1)
+
+        # Korean particle query ("토큰을") + camelCase ("Bucket") hit via FTS5 even offline
+        store_bm25 = CpuRagStore(self.cfg, embed_post_fn=lambda u, p, t: (_ for _ in ()).throw(ConnectionError("off")))
+        q_ko = store_bm25.query("토큰을 검증하는 Bucket", top_k=2)
+        self.assertEqual(q_ko["hit_count"], 1)
+        self.assertIn("auth.py", q_ko["hits"][0]["citation"])
+
 
 class TestAgentMemoryAndBrowserDaemon(unittest.TestCase):
     def setUp(self) -> None:
@@ -162,41 +198,73 @@ class TestTrackABAndVisionWindow(unittest.TestCase):
 
         def fake_post(url, payload, timeout):
             captured.append((url, payload))
-            if url.endswith("/api/chat"):
+            if payload.get("model") == "qwen4-2.65":
                 return {
-                    "message": {"content": "Summary ok; secret=sk-proj-1234567890abcdefghijklmnop"},
-                    "prompt_eval_count": 100,
-                    "prompt_eval_duration": 100_000_000,
-                    "eval_count": 20,
-                    "eval_duration": 400_000_000,
+                    "choices": [{"message": {"content": "Summary ok; secret=sk-proj-1234567890abcdefghijklmnop"}}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+                    "timings": {"prompt_per_second": 1500.0, "predicted_per_second": 113.0},
                 }
             return {
-                "choices": [{"message": {"content": "Bonsai response ok"}}],
+                "choices": [{"message": {"content": "Basalt 3.17 response ok"}}],
                 "usage": {"prompt_tokens": 120, "completion_tokens": 30},
-                "timings": {"prompt_per_second": 2400.0, "predicted_per_second": 75.0},
+                "timings": {"prompt_per_second": 1800.0, "predicted_per_second": 75.0},
             }
 
-        res_a = chat_local("Summarize", config=cfg, track_override="a", http_post_fn=fake_post)
-        self.assertTrue(res_a["ok"])
-        self.assertEqual(res_a["backend"], "ollama")
-        self.assertEqual(res_a["metrics"]["decode_tok_s"], 50.0)
-        self.assertFalse(res_a["think"])
-        self.assertNotIn("sk-proj-1234567890", res_a["response"])
-        self.assertEqual(captured[0][1]["options"]["num_ctx"], 32768)
+        res_def = chat_local("Summarize", config=cfg, http_post_fn=fake_post)
+        self.assertTrue(res_def["ok"])
+        self.assertEqual(res_def["track"], "basalt-2.65")
+        self.assertEqual(res_def["backend"], "openai")
+        self.assertEqual(res_def["metrics"]["decode_tok_s"], 113.0)
+        self.assertFalse(res_def["think"])
+        self.assertNotIn("sk-proj-1234567890", res_def["response"])
+        self.assertEqual(captured[0][1]["min_p"], 0.05)
+        self.assertIn("133713", captured[0][1]["logit_bias"])
 
-        res_b = chat_local("Debug code", config=cfg, track_override="b", think=True, http_post_fn=fake_post)
-        self.assertTrue(res_b["ok"])
-        self.assertEqual(res_b["backend"], "llama_server")
-        self.assertEqual(res_b["metrics"]["decode_tok_s"], 75.0)
+        res_hq = chat_local("Debug code", config=cfg, track_override="3.17", think=True, http_post_fn=fake_post)
+        self.assertTrue(res_hq["ok"])
+        self.assertEqual(res_hq["track"], "basalt-3.17")
+        self.assertEqual(res_hq["metrics"]["decode_tok_s"], 75.0)
         self.assertTrue(captured[1][1]["chat_template_kwargs"]["enable_thinking"])
-        self.assertEqual(captured[1][1]["min_p"], 0.0)
+        self.assertEqual(captured[1][1]["min_p"], 0.05)
+
+        res_4b = chat_local("Fast check", config=cfg, track_override="4b", temperature=0.0, http_post_fn=fake_post)
+        self.assertTrue(res_4b["ok"])
+        self.assertEqual(res_4b["track"], "magnitude-4b")
+        self.assertEqual(captured[2][1]["min_p"], 0.0)
+        self.assertNotIn("logit_bias", captured[2][1])
 
         def offline_post(url, payload, timeout):
             raise ConnectionError("connection refused")
 
-        res_fail = chat_local("Secret", config=cfg, track_override="a", http_post_fn=offline_post)
+        res_fail = chat_local("Secret", config=cfg, track_override="2.65", http_post_fn=offline_post)
         self.assertFalse(res_fail["ok"])
         self.assertEqual(res_fail["error_code"], "ERR_LOCAL_PROVIDER_UNAVAILABLE")
+
+
+class TestRecruiterPlaybookAndGuards(unittest.TestCase):
+    def test_recruiter_v1_adapter_self_test_guards(self) -> None:
+        import json
+        import subprocess
+
+        root = pathlib.Path(__file__).resolve().parent.parent
+        script = root / "playbooks" / "recruiter_v1_fill.js"
+        self.assertTrue(script.exists())
+        proc = subprocess.run(
+            ["node", str(script), "--mode", "self-test"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+            shell=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertTrue(data["ok"])
+        self.assertFalse(data["final_submit_clicked"])
+        self.assertTrue(data["checks"]["blocked_final_submit"])
+        self.assertTrue(data["checks"]["blocked_remote_cdp"])
+        self.assertTrue(data["checks"]["password_masked"])
+        self.assertLessEqual(data["checks"]["pruned_bytes"], 1024)
 
 
 if __name__ == "__main__":

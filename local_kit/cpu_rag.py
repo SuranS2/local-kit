@@ -59,11 +59,36 @@ def _cosine_sim(a: List[float], b: List[float]) -> float:
     return dot / (na * nb) if na > 0.0 and nb > 0.0 else 0.0
 
 
+_KO_PARTICLE_RE = re.compile(r"(?:에서|으로|까지|부터|처럼|보다|은|는|이|가|을|를|에|의|로|와|과|도|만)$")
+
+
 def _sanitize_fts_query(query: str) -> str:
-    tokens = re.findall(r"[A-Za-z0-9_가-힣]{2,}", query)
-    if not tokens:
+    raw_tokens = re.findall(r"[A-Za-z0-9_가-힣]{2,}", query)
+    if not raw_tokens:
         return ""
-    return " OR ".join(f'"{t}"' for t in tokens[:12])
+    expanded: List[str] = []
+    seen = set()
+
+    def _add(tok: str) -> None:
+        key = tok.lower()
+        if len(tok) >= 2 and key not in seen:
+            seen.add(key)
+            expanded.append(tok)
+
+    for tok in raw_tokens:
+        _add(tok)
+        # Split snake_case / camelCase code identifiers into searchable parts
+        if "_" in tok or (any(c.islower() for c in tok) and any(c.isupper() for c in tok)):
+            parts = re.findall(r"[A-Z]+(?=[A-Z][a-z]|\b)|[A-Z]?[a-z]+|[0-9]+|[가-힣]+", tok)
+            for part in parts:
+                _add(part)
+        # Strip common Korean trailing particles (keep original + stem)
+        if re.search(r"[가-힣]", tok) and len(tok) >= 3:
+            stem = _KO_PARTICLE_RE.sub("", tok)
+            if len(stem) >= 2 and stem != tok:
+                _add(stem)
+
+    return " OR ".join(f'"{t}"' for t in expanded[:16])
 
 
 def extract_document_segments(file_path: pathlib.Path, *, chunk_lines: int = 60, overlap_lines: int = 12) -> List[Tuple[str, str]]:
@@ -164,6 +189,12 @@ class CpuRagStore:
                     content='chunks',
                     content_rowid='id'
                 );
+                CREATE TABLE IF NOT EXISTS indexed_files (
+                    source_path TEXT PRIMARY KEY,
+                    mtime_ns INTEGER NOT NULL,
+                    file_size INTEGER NOT NULL,
+                    has_vectors INTEGER NOT NULL DEFAULT 0
+                );
                 """
             )
 
@@ -207,18 +238,57 @@ class CpuRagStore:
             files.append(p)
         return files
 
-    def index_path(self, target_path: str, *, include_sensitive: bool = False) -> Dict[str, Any]:
+    def index_path(
+        self,
+        target_path: str,
+        *,
+        include_sensitive: bool = False,
+        force: bool = False,
+    ) -> Dict[str, Any]:
         target = pathlib.Path(target_path).expanduser().resolve()
         if not target.exists():
             return {"ok": False, "error": f"Path not found: {target}"}
 
         files = self._collect_files(target, include_sensitive=include_sensitive or target.is_file())
         indexed_files = 0
+        skipped_files = 0
+        pruned_files = 0
         indexed_chunks = 0
         used_cpu_embeddings = False
 
         with self._connect() as conn:
+            # Prune deleted files under target directory so stale chunks don't pollute retrieval
+            if target.is_dir():
+                target_prefix = str(target).rstrip("\\/") + "\\"
+                target_prefix_posix = str(target).replace("\\", "/").rstrip("/") + "/"
+                live_paths = {str(p) for p in files}
+                tracked = [
+                    r["source_path"]
+                    for r in conn.execute("SELECT DISTINCT source_path FROM chunks").fetchall()
+                ]
+                for sp in tracked:
+                    sp_norm = sp.replace("\\", "/")
+                    if (sp.startswith(target_prefix) or sp_norm.startswith(target_prefix_posix)) and sp not in live_paths:
+                        old_ids = [r["id"] for r in conn.execute("SELECT id FROM chunks WHERE source_path = ?", (sp,))]
+                        for oid in old_ids:
+                            conn.execute("DELETE FROM chunks_fts WHERE rowid = ?", (oid,))
+                        conn.execute("DELETE FROM chunks WHERE source_path = ?", (sp,))
+                        conn.execute("DELETE FROM indexed_files WHERE source_path = ?", (sp,))
+                        pruned_files += 1
+
             for fpath in files:
+                st = fpath.stat()
+                sp = str(fpath)
+                if not force:
+                    meta = conn.execute(
+                        "SELECT mtime_ns, file_size, has_vectors FROM indexed_files WHERE source_path = ?",
+                        (sp,),
+                    ).fetchone()
+                    if meta and int(meta["mtime_ns"]) == st.st_mtime_ns and int(meta["file_size"]) == st.st_size and int(meta["has_vectors"]) == 1:
+                        skipped_files += 1
+                        used_cpu_embeddings = True
+                        continue
+
                 try:
                     segments = extract_document_segments(
                         fpath,
@@ -230,15 +300,16 @@ class CpuRagStore:
                 if not segments:
                     continue
 
-                is_sens_path, _ = self.config.is_sensitive_path(str(fpath))
+                is_sens_path, _ = self.config.is_sensitive_path(sp)
                 # Replace prior chunks for this file cleanly
-                old_ids = [r["id"] for r in conn.execute("SELECT id FROM chunks WHERE source_path = ?", (str(fpath),))]
+                old_ids = [r["id"] for r in conn.execute("SELECT id FROM chunks WHERE source_path = ?", (sp,))]
                 for oid in old_ids:
                     conn.execute("DELETE FROM chunks_fts WHERE rowid = ?", (oid,))
-                conn.execute("DELETE FROM chunks WHERE source_path = ?", (str(fpath),))
+                conn.execute("DELETE FROM chunks WHERE source_path = ?", (sp,))
 
                 texts = [seg[1] for seg in segments]
                 vectors = self._embed_texts_cpu(texts)
+                file_has_vecs = 1 if vectors is not None else 0
                 if vectors is not None:
                     used_cpu_embeddings = True
 
@@ -251,20 +322,27 @@ class CpuRagStore:
                     cur = conn.execute(
                         "INSERT INTO chunks(source_path, locator, content, content_sha256, is_sensitive, embedding) "
                         "VALUES (?, ?, ?, ?, ?, ?)",
-                        (str(fpath), loc, safe_text, sha, is_sens, blob),
+                        (sp, loc, safe_text, sha, is_sens, blob),
                     )
                     rowid = cur.lastrowid
                     conn.execute(
                         "INSERT INTO chunks_fts(rowid, content, source_path, locator) VALUES (?, ?, ?, ?)",
-                        (rowid, safe_text, str(fpath), loc),
+                        (rowid, safe_text, sp, loc),
                     )
                     indexed_chunks += 1
+                conn.execute(
+                    "INSERT INTO indexed_files(source_path, mtime_ns, file_size, has_vectors) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(source_path) DO UPDATE SET mtime_ns=excluded.mtime_ns, file_size=excluded.file_size, has_vectors=excluded.has_vectors",
+                    (sp, st.st_mtime_ns, st.st_size, file_has_vecs),
+                )
                 indexed_files += 1
 
         return {
             "ok": True,
             "target": str(target),
             "indexed_files": indexed_files,
+            "skipped_files": skipped_files,
+            "pruned_files": pruned_files,
             "indexed_chunks": indexed_chunks,
             "embedding_mode": "cpu-hybrid(bm25+vector,num_gpu=0)" if used_cpu_embeddings else "cpu-bm25-only",
             "db_path": str(self.db_path),

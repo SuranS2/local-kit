@@ -117,25 +117,27 @@ def check_track_health(track: TrackConfig) -> Dict[str, Any]:
             safe_err, _ = redact_text(str(exc))
             return {"ok": False, "track": track.name, "backend": "ollama", "url": track.base_url, "error": safe_err}
 
-    # llama_server OpenAI-compatible health
-    root_url = track.base_url.rstrip("/")
-    if root_url.endswith("/v1"):
-        root_url = root_url[:-3]
-    health_url = root_url + "/health"
-    try:
-        with urllib.request.urlopen(urllib.request.Request(health_url, method="GET"), timeout=3) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
-        return {
-            "ok": True,
-            "track": track.name,
-            "backend": "llama_server",
-            "url": track.base_url,
-            "model": track.model,
-            "health": body[:200],
-        }
-    except Exception as exc:
-        safe_err, _ = redact_text(str(exc))
-        return {"ok": False, "track": track.name, "backend": "llama_server", "url": track.base_url, "error": safe_err}
+    # OpenAI-compatible / Basalt-Ada / Magnitude / llama-server health
+    base = track.base_url.rstrip("/")
+    root_url = base[:-3] if base.endswith("/v1") else base
+    probe_urls = [root_url + "/health", base + "/models"]
+    last_err = ""
+    for probe_url in probe_urls:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(probe_url, method="GET"), timeout=3) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+            return {
+                "ok": True,
+                "track": track.name,
+                "backend": track.backend,
+                "url": track.base_url,
+                "model": track.model,
+                "health": body[:200],
+            }
+        except Exception as exc:
+            last_err = str(exc)
+    safe_err, _ = redact_text(last_err)
+    return {"ok": False, "track": track.name, "backend": track.backend, "url": track.base_url, "error": safe_err}
 
 
 def _extract_metrics(backend: str, resp: Dict[str, Any], wall_s: float) -> Dict[str, Any]:
@@ -231,15 +233,18 @@ def chat_local(
                 [{"role": "system", "content": sys_msg}, {"role": "user", "content": content}],
                 max_images=cfg.vision.max_images_in_context,
             )
+            eff_temp = 1.0 if use_think else temperature
             payload = {
                 "model": track.model,
                 "messages": messages,
-                "temperature": 1.0 if use_think else temperature,
+                "temperature": eff_temp,
                 "top_p": 0.95,
                 "top_k": 20,
-                "min_p": 0.0,
+                "min_p": track.min_p if eff_temp > 0 else 0.0,
                 "chat_template_kwargs": {"enable_thinking": use_think},
             }
+            if track.logit_bias:
+                payload["logit_bias"] = dict(track.logit_bias)
             resp = poster(url, payload, 180)
             choices = resp.get("choices") or []
             raw_text = str((choices[0].get("message") or {}).get("content", "")).strip() if choices else ""
