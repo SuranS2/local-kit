@@ -220,6 +220,7 @@ def ensure_other_gpu_model_unloaded(target_track: TrackConfig, cfg: LocalKitConf
                     text=True,
                     timeout=15,
                     shell=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 if p.returncode == 0:
                     unloaded.append(name)

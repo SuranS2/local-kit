@@ -21,7 +21,9 @@ function Test-PortListening([int]$Port) {
 }
 
 if ($Stop) {
-    try { Stop-ScheduledTask -TaskName "LocalAI-Basalt","LocalAI-Magnitude" -ErrorAction SilentlyContinue } catch {}
+    foreach ($tName in @("LocalAI-Basalt", "LocalAI-Magnitude")) {
+        try { Stop-ScheduledTask -TaskName $tName -ErrorAction SilentlyContinue } catch {}
+    }
     try { & magnitude.exe models stop 2>$null | Out-Null } catch {}
     Get-Process -Name "basalt*","magnitude*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Write-Output "STOPPED: basalt & magnitude daemons"
@@ -42,18 +44,11 @@ if (-not (Test-PortListening 18080)) {
         Start-ScheduledTask -TaskName "LocalAI-Basalt"
         Write-Output "STARTED (Task Scheduler): LocalAI-Basalt (--lazy, 127.0.0.1:18080)"
     } else {
-        $basaltDir = "D:\models\basalt\app\basalt-v0.7.2-ada.4-windows-x64"
-        $exe = Join-Path $basaltDir "bin\basalt.exe"
-        $py = Join-Path $basaltDir ".venv\Scripts\python.exe"
-        $cfg = "D:\models\basalt\basalt_config.json"
-        if ((Test-Path $exe) -and (Test-Path $cfg)) {
-            Start-Process -FilePath $exe `
-                -ArgumentList @("serve", "--config", $cfg, "--python", $py, "--media-cache", "--gbnf-grammar", "on", "--lazy") `
-                -WorkingDirectory $basaltDir `
-                -RedirectStandardOutput (Join-Path $logDir "basalt_daemon.out.log") `
-                -RedirectStandardError (Join-Path $logDir "basalt_daemon.err.log") `
-                -WindowStyle Hidden | Out-Null
-            Write-Output "STARTED: Basalt-Ada (--lazy, 127.0.0.1:18080)"
+        $pyw = "D:\models\basalt\app\basalt-v0.7.2-ada.4-windows-x64\.venv\Scripts\pythonw.exe"
+        $runner = Join-Path $PSScriptRoot "run_hidden_daemon.pyw"
+        if ((Test-Path $pyw) -and (Test-Path $runner)) {
+            Start-Process -FilePath $pyw -ArgumentList @($runner, "basalt") -WindowStyle Hidden | Out-Null
+            Write-Output "STARTED (hidden): Basalt-Ada (--lazy, 127.0.0.1:18080)"
         }
     }
 } else {
@@ -66,14 +61,11 @@ if (-not (Test-PortListening 10100)) {
         Start-ScheduledTask -TaskName "LocalAI-Magnitude"
         Write-Output "STARTED (Task Scheduler): LocalAI-Magnitude (127.0.0.1:10100)"
     } else {
-        $magCmd = Get-Command magnitude.exe -ErrorAction SilentlyContinue
-        if ($magCmd) {
-            Start-Process -FilePath $magCmd.Source `
-                -ArgumentList @("serve") `
-                -RedirectStandardOutput (Join-Path $logDir "magnitude_daemon.out.log") `
-                -RedirectStandardError (Join-Path $logDir "magnitude_daemon.err.log") `
-                -WindowStyle Hidden | Out-Null
-            Write-Output "STARTED: Magnitude serve (127.0.0.1:10100)"
+        $pyw = "D:\models\basalt\app\basalt-v0.7.2-ada.4-windows-x64\.venv\Scripts\pythonw.exe"
+        $runner = Join-Path $PSScriptRoot "run_hidden_daemon.pyw"
+        if ((Test-Path $pyw) -and (Test-Path $runner)) {
+            Start-Process -FilePath $pyw -ArgumentList @($runner, "magnitude") -WindowStyle Hidden | Out-Null
+            Write-Output "STARTED (hidden): Magnitude serve (127.0.0.1:10100)"
         }
     }
 } else {

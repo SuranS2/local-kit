@@ -9,10 +9,20 @@ param(
     [string]$BasaltDir = "D:\models\basalt\app\basalt-v0.7.2-ada.4-windows-x64",
     [string]$ConfigPath = "D:\models\basalt\basalt_config.json",
     [switch]$DisableGbnf,
-    [switch]$Lazy
+    [switch]$Lazy,
+    [switch]$Foreground
 )
 
 $ErrorActionPreference = "Stop"
+if (-not $Foreground -and -not $DisableGbnf) {
+    $pyw = Join-Path $BasaltDir ".venv\Scripts\pythonw.exe"
+    $runner = Join-Path $PSScriptRoot "run_hidden_daemon.pyw"
+    if ((Test-Path $pyw) -and (Test-Path $runner)) {
+        Start-Process -FilePath $pyw -ArgumentList @($runner, "basalt") -WindowStyle Hidden | Out-Null
+        Write-Host "Started Basalt-Ada silently in background (http://127.0.0.1:18080/v1). Use -Foreground for console logs." -ForegroundColor Green
+        exit 0
+    }
+}
 $exe = Join-Path $BasaltDir "bin\basalt.exe"
 $py = Join-Path $BasaltDir ".venv\Scripts\python.exe"
 
