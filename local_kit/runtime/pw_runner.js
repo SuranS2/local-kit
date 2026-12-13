@@ -38,6 +38,25 @@ function findChromiumExecutable() {
   return null;
 }
 
+const FINAL_SUBMIT_DENY_RE = /최종\s*제출|최종\s*입사\s*지원|최종\s*지원|finalsend|submitfinal|final[-_\s]?submit/i;
+
+function assertSafeClickSelector(selector) {
+  if (FINAL_SUBMIT_DENY_RE.test(String(selector || ""))) {
+    throw new Error(`BLOCKED_FINAL_SUBMIT: refused click on denylisted selector: ${selector}`);
+  }
+}
+
+async function assertSafeClickLocator(locator, selector) {
+  assertSafeClickSelector(selector);
+  await locator.waitFor({ state: "attached", timeout: 8000 });
+  const txt = await locator.evaluate((el) =>
+    `${el.innerText || el.textContent || ""} ${el.value || ""} ${el.getAttribute("aria-label") || ""} ${el.id || ""}`.trim().slice(0, 160),
+  );
+  if (FINAL_SUBMIT_DENY_RE.test(txt)) {
+    throw new Error(`BLOCKED_FINAL_SUBMIT: refused click on denylisted element: ${txt.slice(0, 80)}`);
+  }
+}
+
 function resolveLocator(page, selector) {
   if (!selector) throw new Error("Missing selector");
   if (selector.startsWith("role:")) {
@@ -196,12 +215,19 @@ class BrowserDaemon {
         await page.waitForTimeout(Number(act.ms || 1000));
         logs.push(`waited ${act.ms || 1000}ms`);
       } else if (type === "click" && act.selector) {
-        await resolveLocator(page, act.selector).click({ timeout: 10000 });
+        const loc = resolveLocator(page, act.selector);
+        await assertSafeClickLocator(loc, act.selector);
+        await loc.click({ timeout: 10000 });
         await page.waitForTimeout(350);
         logs.push(`clicked ${act.selector}`);
       } else if (type === "fill" && act.selector) {
         await resolveLocator(page, act.selector).fill(String(act.value ?? ""), { timeout: 10000 });
         logs.push(`filled ${act.selector}`);
+      } else if (type === "press_sequentially" && act.selector) {
+        const loc = resolveLocator(page, act.selector);
+        await loc.click({ timeout: 10000 });
+        await loc.pressSequentially(String(act.value ?? ""), { delay: Number(act.delay_ms || 35) });
+        logs.push(`typed_seq ${act.selector}`);
       } else if (type === "type" && act.selector) {
         await resolveLocator(page, act.selector).type(String(act.value ?? ""), { timeout: 10000 });
         logs.push(`typed ${act.selector}`);
@@ -261,6 +287,38 @@ class BrowserDaemon {
       screenshotPath = req.screenshot_path;
     }
 
+    let formFields = undefined;
+    if (req.prune_form) {
+      const cap = Math.max(256, Number(req.max_form_bytes || 2048));
+      const rawFields = await page.evaluate(() =>
+        Array.from(document.querySelectorAll("input, select, textarea, button"))
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            const st = window.getComputedStyle(el);
+            const vis = r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none";
+            const t = (el.getAttribute("type") || "").toLowerCase();
+            const secret = t === "password" || /password|passwd|secret|token/i.test(`${el.name || ""} ${el.id || ""}`);
+            return {
+              tag: el.tagName.toLowerCase(),
+              type: t || undefined,
+              name: (el.getAttribute("name") || el.id || "").slice(0, 48) || undefined,
+              placeholder: (el.getAttribute("placeholder") || "").slice(0, 64) || undefined,
+              label: (el.getAttribute("aria-label") || (el.tagName === "BUTTON" ? el.innerText : "") || "").trim().slice(0, 64) || undefined,
+              value: el.tagName === "BUTTON" ? undefined : secret ? "[REDACTED]" : (el.value || "").slice(0, 64) || undefined,
+              visible: vis,
+            };
+          })
+          .filter((x) => x.visible),
+      );
+      const kept = [];
+      for (const f of rawFields) {
+        delete f.visible;
+        if (Buffer.byteLength(JSON.stringify([...kept, f]), "utf8") > cap) break;
+        kept.push(f);
+      }
+      formFields = kept;
+    }
+
     return {
       tab_id: tabId,
       browser: rec.browserType,
@@ -269,6 +327,8 @@ class BrowserDaemon {
       aria_is_diff: diffRes.is_diff,
       aria_snapshot: diffRes.text.slice(0, maxChars),
       body_text: meta.body_text,
+      form_fields: formFields,
+      final_submit_clicked: false,
       screenshot_path: screenshotPath,
     };
   }
