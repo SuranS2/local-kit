@@ -29,6 +29,6 @@ Sanitized reference of the verified local setup across **Antigravity**, **`pi`**
 
 | Harness | Global Instruction | Hooks / Extensions | Skills | MCP |
 | :--- | :--- | :--- | :--- | :--- |
-| **Antigravity** | `~/.gemini/GEMINI.md` | `~/.gemini/config/hooks.json` (`orca-status`, `rtk-rewrite` `PreToolUse` with `decision: "ask"` + `overwrite.CommandLine`), `tokeneconomizer` plugin | `ponytail`, `security-audit`, `ui-ux-pro-max`, `hybrid-orchestration`, `korean-job-application`, `aside-browser` | `[]` (none) |
+| **Antigravity** | `~/.gemini/GEMINI.md` | `~/.gemini/config/hooks.json` (`orca-status`, `rtk-rewrite` `PreToolUse` with `decision: "ask"` + `overwrite.CommandLine`) | `ponytail`, `security-audit`, `ui-ux-pro-max`, `hybrid-orchestration`, `korean-job-application`, `aside-browser` | `[]` (none) |
 | **`pi` (`1.9.0`)** | `~/.pi/agent/AGENTS.md` | `~/.pi/agent/extensions/gpu-guard.js`, `rtk.ts` | `hybrid-orchestration`, `ponytail` (Junction), `aside-browser` (auto-discovered from `~/.agents/skills`) | Built-in supported, none attached |
 | **Claude Code** | `~/.claude/CLAUDE.md` + `RTK.md` | `~/.claude/settings.json` (Orca hook preserved + RTK hook) | — | — |
