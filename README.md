@@ -6,20 +6,22 @@
 
 ## 왜 `local-kit`인가?
 
-- **8 GB VRAM CPU 폴백 문제 해결**: `Qwen 3.5 4B` (`num_ctx 32768`, Flash Attention, `q8_0` KV 캐시)를 **100% GPU(`~3.8 GB` VRAM, 여유 `~2.37 GiB`)**에 고정해 브라우저 탭·UI 비전이 함께 돌아도 RAM으로 밀리지 않습니다.
+- **8 GB VRAM 듀얼 트랙 상호 배타 운용 (유휴 시 `0 MiB` VRAM, 무창 데몬)**:
+  - **메인 (`basalt-2.65`)**: `Basalt-Ada` `Qwen4-35B-A3B EXL3-2.65` (`96K` `k8v4`, `--ple-io direct`, `DFlash2`, `--vision dynamic`, `idle-unload 300s`, `:18080/v1`) — 코딩·장문·고밀도 비전 전담.
+  - **초고속 보조 (`magnitude-4b`)**: `Magnitude` `Qwen3.5-4B UD-Q6_K_XL` (`32K`, `DFlash`, `:10100/inference/v1`) — 단발 비전·CUA·빠른 분류 전담.
 - **노는 CPU + 여유 RAM 활용 (`VRAM 0 MiB`)**: `SQLite FTS5 BM25 + qwen3-embedding:0.6b (num_gpu=0)`를 **100% CPU**로 돌려 코드·PDF RAG(`lk rag`)와 에이전트 간 공유 메모리(`lk mem`)를 처리합니다.
-- **브라우저 자동화 헤비 유저 최적화**: Playwright ARIA diff(`pw_runner.js`), 루프백 영속 CDP 데몬(`lk browse-daemon`), 최신 1프레임 이미지 리사이즈(`<=1024px`), 도메인별 사이트 플레이북 메모리(`lk mem save --category playbook --domain ...`)를 제공합니다.
-- **Track B (`Bonsai 2.5 27B`) 즉시 전환 지원**: [start_bonsai.ps1](scripts/start_bonsai.ps1)으로 `PTQ1_0-mtp` + `--no-mmproj-offload` 모드를 선택 운용할 수 있습니다.
-- **보안 & 토큰 절약**: 민감 파일/텍스트는 로컬 격리(Fail-Closed + 정규식 마스킹)하고, 에이전트 간 작업 전달(Handoff)은 짧은 영어로 처리해 토큰을 아낍니다.
+- **브라우저 자동화 & 경량 CLI 스택**: `aside` (`aside guide`), Playwright ARIA diff(`pw_runner.js`), 루프백 영속 CDP 데몬(`lk browse-daemon`), 최신 1프레임 이미지 리사이즈(`<=1024px`), `rg`/`fd`/`ast-grep`/`jq`/`rtk`/`gh` CLI 연동.
+- **보안 & 토큰 절약**: 민감 파일/텍스트는 로컬 격리(Fail-Closed + 정규식 마스킹), Antigravity·`pi`·Claude Code 전역 `RTK` 출력 압축 훅, 에이전트 간 짧은 영어 Handoff를 적용합니다.
 
 ## 설계 문서 (초안 → 변경내역 → 최종안)
 
 1. [01. 초기 구상 초안 및 8GB 하드웨어 평가](docs/01-draft-plan.md)
 2. [02. 아키텍처 진화 및 의사결정 변경내역](docs/02-architecture-evolution.md)
 3. [03. 최종 아키텍처 및 보안 청사진](docs/03-final-architecture.md)
-4. [Orca & Herdr 실전 운영 가이드](ORCA_HERDR_GUIDE.md)
-5. [보안 정책 (`SECURITY.md`)](SECURITY.md)
-6. [포터블 에이전트 스킬 (`SKILL.md`)](skills/hybrid-orchestration/SKILL.md)
+4. [04. 전역 세팅 · 스킬 · CLI 툴 운영 스냅샷](docs/04-global-setup-and-skills.md)
+5. [Orca & Herdr 실전 운영 가이드](ORCA_HERDR_GUIDE.md)
+6. [보안 정책 (`SECURITY.md`)](SECURITY.md)
+7. [포터블 에이전트 스킬 (`SKILL.md`)](skills/hybrid-orchestration/SKILL.md)
 
 ## 빠른 설치 (Windows PowerShell)
 

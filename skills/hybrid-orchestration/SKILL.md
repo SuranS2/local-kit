@@ -20,9 +20,9 @@ Single 8 GB GPU rule: run **one** GPU track at a time (default to **Track B** as
 | Task Type (Web / Local) | Chosen Route | Why (Measured G14 Rule) |
 | :--- | :--- | :--- |
 | **Repetitive / Known SPA Forms** (`recruiter.co.kr`, login/form autofill) | **Deterministic Playwright** (`recruiter_v1_fill.js` over CDP) | `0` LLM calls, `2~3s` for dozens of fields, zero hallucination. Never use an LLM where a selector script works. |
-| **Multi-Step Rapid Web CUA / UI Clicking** (10+ visual turns, fast ARIA+screenshot navigation, tight RAM) | **Track A** (`Magnitude 4B`, `48K`) | **`0.99s`/turn** Edge CUA (`4.6×` faster than Track B), `195~248 tok/s`, leaves `10+ GB` free RAM. |
-| **Simple Text Triage / RAG Summarization / File Lookup / Basic CLI** | **Track A** (`Magnitude 4B`, `48K`) or **Track B** (`reasoning_effort: "none"`) | Track A answers in `0.2~1.5s`; if Track B is already loaded, keep Track B with `reasoning_effort: "none"` to avoid switching overhead. |
-| **Dense Web Tables / Captcha-Free Complex UI / High-Density PDF & Screenshots** (`lk pdf --vision`, `.hwp`/`.docx`/resumes) | **Track B** (`Basalt-Ada Qwen4`, `64K`) | `100%` vision accuracy (`5.5s` PDF, `4.6s` CUA); Track A misses small keys/dense table cells. |
+| **Multi-Step Rapid Web CUA / UI Clicking** (10+ visual turns, fast ARIA+screenshot navigation, tight RAM) | **Track A** (`Magnitude 4B`, `32K`) | **`0.99s`/turn** Edge CUA (`4.6×` faster than Track B), `195~248 tok/s`, leaves `10+ GB` free RAM. |
+| **Simple Text Triage / RAG Summarization / File Lookup / Basic CLI** | **Track A** (`Magnitude 4B`, `32K`) or **Track B** (`reasoning_effort: "none"`) | Track A answers in `0.2~1.5s`; if Track B is already loaded, keep Track B with `reasoning_effort: "none"` to avoid switching overhead. |
+| **Dense Web Tables / Captcha-Free Complex UI / High-Density PDF & Screenshots** (`lk pdf --vision`, `.hwp`/`.docx`/resumes) | **Track B** (`Basalt-Ada Qwen4`, `96K`) | `100%` vision accuracy (`5.5s` PDF, `4.6s` CUA); Track A misses small keys/dense table cells. |
 | **Sensitive Local Docs & Code Analysis (`lk sensitive`), 1–3 File Coding Slices (`pi-worker`), 32K–96K Long Context** | **Basalt-Ada (`qwen4-2.65`, `96K`)** | `15/15` v3 coding, `0` SSD spill, `99.3%` 2K+ prefix cache hit (`1.5s`), `90K` prefill `1,696 tok/s` without 128K cliff; 4B fails edge-case coding (`1/5`). |
 | **Complex Multi-File Architecture / Final Diff Review / High-Stakes Korean Prose** | **Cloud Frontier** (`Carbon`/`Neon High`, `Sonnet 5.5`) | Local tracks hand off concise English briefs only; never delegate ambiguous multi-file design to local models. |
 
@@ -53,6 +53,12 @@ Single 8 GB GPU rule: run **one** GPU track at a time (default to **Track B** as
 - `lk cua <action> [--hwnd <id>] [--vision-question "<q>"]` — Safety-blocked Windows UIA desktop automation.
 - `lk pdf <file.pdf> "<question>" --start-page 1 --end-page 5 [--vision]` — Local PDF/DOCX/image analysis.
 - `lk sensitive "<question>" --file <path>` — Fail-closed local English summary with deterministic secret/PII redaction.
-- `lk ask "<prompt>" [--think]` — Direct local GPU task (Track A `48K` or Track B `64K`, default Non-Thinking / `reasoning_effort: "none"` English).
+- `lk ask "<prompt>" [--think]` — Direct local GPU task (Track A `32K` or Track B `96K`, default Non-Thinking / `reasoning_effort: "none"` English).
 - `pi-worker "<prompt>" [-PromptFile <path>] [-TimeoutSec 45] [-OutJson <path>]` — Bounded Windows wrapper for `pi` targeting the active local OpenAI endpoint (`:10100/inference/v1` Track A or `:18080/v1` Track B) with stdin closed and `--offline --no-mcp --no-skills --no-extensions --mode json`.
 - `node C:\dev\local-kit\playbooks\recruiter_v1_fill.js --mode prune|fill --cdp-url http://127.0.0.1:9222 [--spec <json>] [--out <json>]` — Deterministic `recruiter.co.kr` v1 SPA adapter: `<=2KB` visible form pruner, `pressSequentially` + Playwright `.click()` autocomplete, `[role="dialog"]` address modal, hard final-submit denylist (`final_submit_clicked: false`), and JSON save verification (`put_status`, `toast_saved`, `verified_fields`). Never trust 4B prose for submission status.
+
+## 5. Installed Local CLI Tools & Browser Priority
+
+- **Search & Structure (0 MB idle RAM)**: `rg` (text), `fd` (files), `ast-grep` `0.51.3` (`ast-grep run` / `ast-grep outline`, keep `--custom-languages ignore`), `jq` `1.8.2` (JSON slicing; use `--arg` on PowerShell 5.1), `gh` (GitHub).
+- **Output Compression**: `rtk` `1.3.0` is wired via hooks across Antigravity (`hooks.json`), `pi` (`rtk.ts`), and Claude Code (`settings.json`).
+- **Browser Priority**: Use `aside` (`aside guide` first, auto-discovered by `pi` & Antigravity) for signed-in user browsing; use deterministic Playwright (`recruiter_v1_fill.js` / `lk browse`) for scripted form fills and loopback CDP automation.
