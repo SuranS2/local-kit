@@ -161,10 +161,15 @@ def _extract_metrics(backend: str, resp: Dict[str, Any], wall_s: float) -> Dict[
     timings = resp.get("timings") or {}
     pt = int(usage.get("prompt_tokens") or timings.get("prompt_n") or 0)
     ct = int(usage.get("completion_tokens") or timings.get("predicted_n") or 0)
+    pt_details = usage.get("prompt_tokens_details") or {}
+    cached = int(pt_details.get("cached_tokens") or timings.get("cache_n") or 0)
+    cache_hit_pct = round(min(cached, pt) / pt * 100.0, 1) if pt > 0 and cached > 0 else 0.0
     p_ms = float(timings.get("prompt_ms") or 0.0)
     e_ms = float(timings.get("predicted_ms") or 0.0)
     return {
         "prompt_tokens": pt,
+        "cached_tokens": cached,
+        "cache_hit_pct": cache_hit_pct,
         "completion_tokens": ct,
         "prefill_tok_s": round(timings["prompt_per_second"], 1) if timings.get("prompt_per_second") else (round(pt / (p_ms / 1000.0), 1) if p_ms > 0 and pt > 0 else None),
         "decode_tok_s": round(timings["predicted_per_second"], 1) if timings.get("predicted_per_second") else (round(ct / (e_ms / 1000.0), 1) if e_ms > 0 and ct > 0 else None),

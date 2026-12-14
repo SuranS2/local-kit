@@ -201,7 +201,11 @@ class TestTrackABAndVisionWindow(unittest.TestCase):
             if payload.get("model") == "qwen4-2.65":
                 return {
                     "choices": [{"message": {"content": "Summary ok; secret=sk-proj-1234567890abcdefghijklmnop"}}],
-                    "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+                    "usage": {
+                        "prompt_tokens": 100,
+                        "completion_tokens": 20,
+                        "prompt_tokens_details": {"cached_tokens": 80},
+                    },
                     "timings": {"prompt_per_second": 1500.0, "predicted_per_second": 113.0},
                 }
             return {
@@ -215,6 +219,8 @@ class TestTrackABAndVisionWindow(unittest.TestCase):
         self.assertEqual(res_def["track"], "basalt-2.65")
         self.assertEqual(res_def["backend"], "openai")
         self.assertEqual(res_def["metrics"]["decode_tok_s"], 113.0)
+        self.assertEqual(res_def["metrics"]["cached_tokens"], 80)
+        self.assertEqual(res_def["metrics"]["cache_hit_pct"], 80.0)
         self.assertFalse(res_def["think"])
         self.assertNotIn("sk-proj-1234567890", res_def["response"])
         self.assertEqual(captured[0][1]["min_p"], 0.05)

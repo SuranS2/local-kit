@@ -19,9 +19,10 @@
 2. [02. 아키텍처 진화 및 의사결정 변경내역](docs/02-architecture-evolution.md)
 3. [03. 최종 아키텍처 및 보안 청사진](docs/03-final-architecture.md)
 4. [04. 전역 세팅 · 스킬 · CLI 툴 운영 스냅샷](docs/04-global-setup-and-skills.md)
-5. [Orca & Herdr 실전 운영 가이드](ORCA_HERDR_GUIDE.md)
-6. [보안 정책 (`SECURITY.md`)](SECURITY.md)
-7. [포터블 에이전트 스킬 (`SKILL.md`)](skills/hybrid-orchestration/SKILL.md)
+5. [05. 로컬 & 프론티어 캐시히트 및 온디맨드 LSP 아키텍처](docs/05-cache-hit-strategy.md)
+6. [Orca & Herdr 실전 운영 가이드](ORCA_HERDR_GUIDE.md)
+7. [보안 정책 (`SECURITY.md`)](SECURITY.md)
+8. [포터블 에이전트 스킬 (`SKILL.md`)](skills/hybrid-orchestration/SKILL.md)
 
 ## 빠른 설치 (Windows PowerShell)
 

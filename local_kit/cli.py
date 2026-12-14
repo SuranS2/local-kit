@@ -9,7 +9,7 @@ import subprocess
 import sys
 from typing import Any, Dict, List, Optional
 
-from local_kit.config import LocalKitConfig, redact_text
+from local_kit.config import LocalKitConfig, redact_text, validate_loopback_url
 from local_kit.cpu_rag import CpuRagStore
 from local_kit.llm import ENGLISH_AGENT_SYSTEM_PROMPT, chat_local, check_track_health
 from local_kit.memory import VALID_CATEGORIES, AgentMemoryStore
@@ -30,6 +30,25 @@ def _query_gpu_vram() -> Dict[str, Any]:
     except Exception:
         pass
     return {"ok": False, "gpu": "nvidia-smi unavailable"}
+
+
+def _query_basalt_cache_stats(cfg: LocalKitConfig) -> Optional[Dict[str, Any]]:
+    import urllib.request
+
+    for name, tr in cfg.tracks.items():
+        if ":18080" in tr.base_url or "basalt" in name.lower():
+            root = tr.base_url.rstrip("/")
+            if root.endswith("/v1"):
+                root = root[:-3]
+            url = validate_loopback_url(root + "/metrics", f"tracks.{name}.metrics")
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=2) as r:
+                    data = json.loads(r.read().decode("utf-8", errors="replace"))
+                conv = data.get("conversation")
+                return conv if isinstance(conv, dict) else None
+            except Exception:
+                return None
+    return None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -175,6 +194,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             "agent_memory": AgentMemoryStore(cfg).stats(),
             "browser_daemon": manage_browser_daemon("status", config=cfg),
         }
+        basalt_cache = _query_basalt_cache_stats(cfg)
+        if basalt_cache is not None:
+            out["basalt_conversation_cache"] = basalt_cache
     elif args.command == "track":
         if args.target:
             tr = cfg.set_active_track(args.target)
