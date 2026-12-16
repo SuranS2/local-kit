@@ -10,7 +10,7 @@
   - **메인 (`basalt-2.65`)**: `Basalt-Ada` `Qwen4-35B-A3B EXL3-2.65` (`96K` `k8v4`, `--ple-io direct`, `DFlash2`, `--vision dynamic`, `idle-unload 300s`, `:18080/v1`) — 코딩·장문·고밀도 비전 전담.
   - **초고속 보조 (`magnitude-4b`)**: `Magnitude` `Qwen3.5-4B UD-Q6_K_XL` (`32K`, `DFlash`, `:10100/inference/v1`) — 단발 비전·CUA·빠른 분류 전담.
 - **노는 CPU + 여유 RAM 활용 (`VRAM 0 MiB`)**: `SQLite FTS5 BM25 + qwen3-embedding:0.6b (num_gpu=0)`를 **100% CPU**로 돌려 코드·PDF RAG(`lk rag`)와 에이전트 간 공유 메모리(`lk mem`)를 처리합니다.
-- **브라우저 자동화 & 경량 CLI 스택**: `aside` (`aside guide`), Playwright ARIA diff(`pw_runner.js`), 루프백 영속 CDP 데몬(`lk browse-daemon`), 최신 1프레임 이미지 리사이즈(`<=1024px`), `rg`/`fd`/`ast-grep`/`jq`/`rtk`/`gh` CLI 연동.
+- **브라우저 자동화 & 경량 CLI 스택**: `worker-bridge` (`OpenCode V2 code/browse` + `opencode browse` MCP), Playwright ARIA diff(`pw_runner.js`), 루프백 영속 CDP 데몬(`lk browse-daemon`), 최신 1프레임 이미지 리사이즈(`<=1024px`), `rg`/`fd`/`ast-grep`/`jq`/`rtk`/`gh` CLI 연동.
 - **보안 & 토큰 절약**: 민감 파일/텍스트는 로컬 격리(Fail-Closed + 정규식 마스킹), Antigravity·`pi`·Claude Code 전역 `RTK` 출력 압축 훅, 에이전트 간 짧은 영어 Handoff를 적용합니다.
 
 ## 설계 문서 (초안 → 변경내역 → 최종안)
