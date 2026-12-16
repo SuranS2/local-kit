@@ -30,5 +30,6 @@ Sanitized reference of the verified local setup across **Antigravity**, **`pi`**
 | Harness | Global Instruction | Hooks / Extensions | Skills | MCP |
 | :--- | :--- | :--- | :--- | :--- |
 | **Antigravity** | `~/.gemini/GEMINI.md` | `~/.gemini/config/hooks.json` (`orca-status`, `rtk-rewrite` `PreToolUse`, `disabled-caps-hint` `SessionStart`) | `ponytail`, `security-audit`, `ui-ux-pro-max`, `hybrid-orchestration`, `korean-job-application`, `aside-browser` (`egm`, `figma`, `android-cli-plugin`, `chrome-devtools-plugin`, `gemini-api` disabled) | `lsp-mcp` (`cclsp`, disabled by default; Python/TS/Java/Rust/Kotlin/HTML/CSS/JSON/YAML) |
-| **`pi` (`1.9.0`)** | `~/.pi/agent/AGENTS.md` | `~/.pi/agent/extensions/gpu-guard.js`, `rtk.ts` | `hybrid-orchestration`, `ponytail` (Junction), `aside-browser` (auto-discovered from `~/.agents/skills`) | Built-in supported, none attached |
+| **`pi` (`1.9.0`)** | `~/.pi/agent/AGENTS.md` | `~/.pi/agent/extensions/gpu-guard.js`, `rtk.ts` | `hybrid-orchestration`, `ponytail` (Junction), `aside-browser` | Built-in supported, none attached |
+| **OpenCode** | `~/.config/opencode/AGENTS.md` (`opencode.jsonc`: `opencode-go/deepseek-v4.1-flash`, ZDR fallback `glm-5.3*`) | — | — | `mcp_apps: false` |
 | **Claude Code** | `~/.claude/CLAUDE.md` + `RTK.md` | `~/.claude/settings.json` (Orca hook preserved + RTK hook) | — | — |

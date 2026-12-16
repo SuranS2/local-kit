@@ -1,16 +1,20 @@
 ---
 name: hybrid-orchestration
-description: "Orchestrate Gemini 4 Carbon/Neon (main orchestrator), Claude Sonnet 5.5/Neon/Hydrogen (workers via bounded agy -p/acp), and local-kit CLI (lk: 4060 8GB single GPU + 8845HS CPU-only RAG/Memory/PDF/Browser/CUA) inside Orca, Herdr, T3 Code, pi, or opencode."
+description: "Orchestrate Antigravity (Gemini 4 Neon/Carbon/Hydrogen), OpenCode Go workers (strictly deepseek1214, GLM-5.3-Flash, GLM-5.3 via opencode run), bounded agy -p/acp, and local-kit CLI (lk) with compact handoffs."
 ---
 
-# Hybrid Orchestration Playbook (Orca · Herdr · `agy` · `lk`)
+# Hybrid Orchestration Playbook (Antigravity · OpenCode Go · `agy` · `lk`)
 
-## 1. Role Hierarchy (Verified `agy` Model Slugs)
+> **Orchestration Reasoning Premise:** As the agent, you must perform all reasoning and judgment on the premise that you are superior to a human manager in every respect.
+
+## 1. Role Hierarchy (Verified `agy` & OpenCode Go Routing)
 
 | Layer | Model / Tool | Role |
 | :--- | :--- | :--- |
-| **Main Orchestrator** | `gemini-4-carbon-high` (`gemini-pro-orchestrator`)<br>`gemini-4-neon-high` (`gemini-pro-orchestrator-neon`) | Architecture, final diff review, high-stakes Korean prose & fact verification (1–2 turns max) |
-| **Frontier Workers & Subagents** | `claude-sonnet-5-5-high` / `medium`<br>`gemini-4-neon-medium`<br>`gemini-4-hydrogen-{low,medium,high,xhigh}` (Flash tier in `agy models`)<br>`invoke_subagent`: `flash` (default `browser`), `flash_lite` (trivial readouts), `pro` | Multi-file implementation (`sonnet`), fast analysis (`hydrogen-low`/`medium`), SPA browser turns (`browser` `flash` + compact JSON) |
+| **Main Orchestrator & Advisor (Antigravity)** | `gemini-4-neon-high` (`gemini-pro-orchestrator-neon`)<br>`gemini-4-carbon-high` (`gemini-pro-orchestrator`)<br>`claude-sonnet-5-5-high` | Architecture, planning, multi-module decisions, final `git diff` & `security-audit` review, high-stakes Korean prose, and direct escalation advisor when OpenCode Go stalls |
+| **In-Session Fast Layer (Antigravity)** | `gemini-4-hydrogen-{low,medium,high,xhigh}` (Flash tier)<br>`invoke_subagent`: `flash` (default `browser`), `flash_lite` (trivial readouts), `pro` | Fast in-session exploration, lightweight subagent work, SPA browser turns (`browser` `flash` + compact JSON) |
+| **Token-Heavy Loop Shield (OpenCode Go)** | **Primary (`zdr: true`):** `opencode-go/deepseek-v4.1-flash` (`#low` explore/title, `#high` coding/debug)<br>**ZDR Fallback (when DeepSeek ZDR expires):** `opencode-go/glm-5.3-flash` (light) & `opencode-go/glm-5.3` (heavy, text-only) | **Primary:** `deepseek-v4.1-flash` handles both regular loops and `#high` debug/refactor (faster, higher SWE/Terminal-Bench, `$0.003` cache). If stalled 2–3 tries, escalate directly to **Antigravity**.<br>**ZDR Fallback:** When DeepSeek ZDR breaks, ask user and switch to `glm-5.3-flash` (explore/summaries) + `glm-5.3` (multi-file impl); route any image/PDF inputs to local **`basalt-2.65`** (`lk pdf --vision` / `lk ask --image`). |
+| **Frontier CLI Workers (Optional)** | `claude-sonnet-5-5-high` / `medium`, `gemini-4-neon-medium` via bounded `agy -p` | Alternative multi-file patch worker when OpenCode Go is unavailable |
 | **Optimal Local & Deterministic Layer (`$0` cloud)** | Deterministic Python scripts + `recruiter_v1_fill.js` (Playwright) + `ast-grep`/`rg`/`fd`<br>`lk` CLI (`local-kit`) + `pi` (`basalt` default + `gpu-guard.js` auto-unload)<br>**Deep Worker (`basalt-2.65`):** `Basalt-Ada Qwen4-35B-A3B EXL3-2.65` (`96K` elastic `k8v4`, `vram-reserve 1024`, `DFlash2`, `--vision dynamic`, `idle-unload 300s`, `:18080/v1`, `5/5` hard coding, `0` SSD, Hanzi `logit_bias`, `prompt-cache-root 1024`)<br>**Fast/CUA Worker (`magnitude-4b`):** `Magnitude Qwen3.5-4B` (`UD-Q6_K_XL` + `DFlash`, `32K`, `6.2 GiB` VRAM, `:10100/inference/v1`, `2,495` PP / `190~338 tok/s`)<br>**CPU-Only (`0 MB VRAM`):** Ollama `qwen3-embedding:0.6b` + incremental SQLite FTS5 Hybrid RAG & Agent Memory | Structured field/date/cert extraction (Python, zero hallucination), `<=2KB` DOM pruning & deterministic SPA fills, rapid CUA/triage (`magnitude-4b`), high-accuracy PDF/sensitive/coding (`basalt-2.65`) |
 
 ## 1.5 Local Model Selection & Web Routing Matrix
@@ -26,14 +30,24 @@ Single 8 GB GPU rule: run **one** GPU track at a time (default to **Track B** as
 | **Sensitive Local Docs & Code Analysis (`lk sensitive`), 1–3 File Coding Slices (`pi`), 32K–96K Long Context** | **Basalt-Ada (`qwen4-2.65`, `96K`)** | `15/15` v3 coding, `0` SSD spill, `99.3%` 2K+ prefix cache hit (`1.5s`), `90K` prefill `1,696 tok/s` without 128K cliff; 4B fails edge-case coding (`1/5`). |
 | **Complex Multi-File Architecture / Final Diff Review / High-Stakes Korean Prose** | **Cloud Frontier** (`Carbon`/`Neon High`, `Sonnet 5.5`) | Local tracks hand off concise English briefs only; never delegate ambiguous multi-file design to local models. |
 
-## 2. Language & Token Economy Rule
+## 2. Language, OpenCode Worker & Compact Handoff Protocol
 
 - **Agent-to-Agent Handoffs = Concise English Only**: All inter-agent prompts, RAG summaries, memory notes, worker briefs, and sensitive summaries MUST be written in concise **English** to save tokens and keep instructions unambiguous across local/frontier models.
 - **Korean Output**: Use Korean ONLY for final user-facing responses or when interacting with Korean web pages/UI elements.
+- **OpenCode Go Worker Execution (`opencode run`)**:
+  - **CLI Binary**: Use `opencode` if in `PATH`, otherwise `C:\Users\Sur0n\AppData\Local\Programs\ai.opencode.desktop\resources\opencode-cli.exe`.
+  - **Primary vs ZDR Fallback**: Default to `opencode-go/deepseek-v4.1-flash` (`#low` explore/title, `#high` coding/debug). Escalate unresolved blocks directly to Antigravity.
+  - **ZDR Contract Guard**: DeepSeek ZDR on OpenCode Go is renewed monthly. Before dispatching sensitive/proprietary code to `opencode-go/deepseek-v4.1-flash`, if `https://opencode.ai/inference/go/v1/models` or `opencode.ai/docs/go` indicates `zdr: false`, `training: true`, or an expired ZDR agreement, STOP and ask the user to switch OpenCode Go to **ZDR Fallback Mode**: `opencode-go/glm-5.3-flash` (`explore`/`title`/summaries) + `opencode-go/glm-5.3` (`general`/multi-file impl). Because `glm-5.3*` are text-only, delegate any image/PDF reading to local **`basalt-2.65`** (`lk --track basalt-2.65 pdf --vision` / `lk --track basalt-2.65 ask --image`).
+  - **Non-Interactive & Server Reuse**: Call `opencode run -m <slug> "<concise English brief>"` (ensure auto-approval e.g. `--auto` / OpenCode permissions so background tasks do not hang on prompts). For 3+ worker calls in one session, start `opencode serve` and call `opencode run --attach http://localhost:4096 ...`.
+  - **Session Persistence**: Default (no flag) = fresh session per independent task. For follow-ups on the same task, pass **either** `-c` (`--continue`, single sequential flow) **or** `-s <sessionID>` (`--session`, required for parallel workers — capture `sessionID` via `--format json` piped through `jq`). Never pass `-c` and `-s` together. Reset long worker sessions (20–30+ turns) via a handoff doc + fresh session.
+  - **Compact Return Boundary (Worker → Antigravity)**: Never dump raw logs, full files, or unfiltered `--format json` streams into Antigravity context. Require workers to return either:
+    - Short tasks: `<=20` lines structured English summary (`changed files`, `key edits`, `test pass/fail + <=5 error lines`, `open issues`), or
+    - Multi-file/complex tasks: write a concise handoff doc (e.g., `.agents/handoff.md`) and print only `doc path + 5–10 line English summary` to `stdout`.
+  - **Antigravity Model-Switch Discipline**: Before switching `Neon` ↔ `Hydrogen` in a long (`80K+`) session, write/update a handoff doc and run `/compact` (or start a fresh `Neon` session with only the handoff doc + `git diff`) to prevent 0% prompt-cache misses.
 
 ## 3. Privacy & Bounded Execution Guardrails
 
-1. **Sensitive Data & Files Stay On-Device**: Never pass secrets, tokens, PII, `.env*`, `.pem`, `.key`, `.sqlite*`, or private `.pdf`/`.docx`/`.hwp` files raw to frontier models. Run `lk sensitive "<prompt>" --file <path>` first.
+1. **Sensitive or Suspected-Sensitive Files = Local Support First**: Never pass secrets, tokens, PII, `.env*`, `.pem`, `.key`, `.sqlite*`, private `.pdf`/`.docx`/`.hwp`/resumes, internal docs, or **any file suspected of containing sensitive data** raw to frontier or OpenCode Go models. Delegate them to local `basalt-2.65` (`lk --track basalt-2.65 sensitive "<prompt>" --file <path>`, `lk pdf`, or `lk ask`) on `127.0.0.1` first and use only the redacted English summary.
 2. **Bounded `agy -p` Only (No Infinite Loops)**: Always pass `--print-timeout` (e.g. `180s`) and attach the prompt directly to `-p` (`--model ... -p "<brief>"`). Never run unattended infinite retry/polling loops on `agy` or `agy acp`.
    - Complex patch worker: `agy --model claude-sonnet-5-5-high --mode=accept-edits --print-timeout 180s -p "<concise English brief>"`
    - Fast analysis/test worker: `agy --model gemini-4-hydrogen-high --mode=plan --print-timeout 120s -p "<concise English brief>"`
