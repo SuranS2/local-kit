@@ -13,6 +13,7 @@ from local_kit.config import LocalKitConfig, redact_text, validate_loopback_url
 from local_kit.cpu_rag import CpuRagStore
 from local_kit.llm import ENGLISH_AGENT_SYSTEM_PROMPT, chat_local, check_track_health
 from local_kit.memory import VALID_CATEGORIES, AgentMemoryStore
+from local_kit.sdk_worker import run_sdk_extract, run_sdk_watch
 from local_kit.tools import analyze_pdf_or_doc, manage_browser_daemon, run_browser_cli, run_cua_cli
 
 
@@ -149,6 +150,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_cua.add_argument("--key", default=None)
     p_cua.add_argument("--delta-y", type=int, default=None)
     p_cua.add_argument("--vision-question", default=None)
+
+    p_sx = sub.add_parser("sdk-extract", help="Run google-antigravity SDK local Basalt structured extraction.")
+    p_sx.add_argument("prompt", help="Extraction prompt.")
+    p_sx.add_argument("--file", dest="files", action="append", default=[], help="Local input file path (repeatable).")
+    p_sx.add_argument("--schema", default="doc_summary", choices=["doc_summary", "profile"], help="Structured output schema.")
+
+    p_sw = sub.add_parser("sdk-watch", help="Watch a local directory via google-antigravity SDK file trigger.")
+    p_sw.add_argument("dir", help="Directory to watch/scan.")
+    p_sw.add_argument("--once", action="store_true", help="Run a single scan and exit.")
+    p_sw.add_argument("--report", default=None, help="Optional report JSON path.")
     return parser
 
 
@@ -341,6 +352,22 @@ def main(argv: Optional[List[str]] = None) -> int:
             vision_question=args.vision_question,
             track_override=args.track,
             config=cfg,
+        )
+    elif args.command == "sdk-extract":
+        out = run_sdk_extract(
+            args.prompt,
+            args.files,
+            schema_name=args.schema,
+            cfg=cfg,
+            track_override=args.track,
+        )
+    elif args.command == "sdk-watch":
+        out = run_sdk_watch(
+            args.dir,
+            once=args.once,
+            report_path=args.report,
+            cfg=cfg,
+            track_override=args.track,
         )
     else:
         parser.print_help()
