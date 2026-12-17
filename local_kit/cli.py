@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import pathlib
 import subprocess
@@ -11,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from local_kit.config import LocalKitConfig, redact_text, validate_loopback_url
 from local_kit.cpu_rag import CpuRagStore
+from local_kit.decision import DECISION_PRESETS, VALID_DECISION_ZONES, VALID_RESOLUTIONS, run_decision
 from local_kit.llm import (
     ENGLISH_AGENT_SYSTEM_PROMPT,
     chat_local,
@@ -19,6 +21,7 @@ from local_kit.llm import (
 )
 from local_kit.memory import VALID_CATEGORIES, AgentMemoryStore
 from local_kit.sdk_worker import run_sdk_extract, run_sdk_watch
+from local_kit.secrets import delete_gemini_key, get_gemini_key_status, store_gemini_key
 from local_kit.tools import analyze_pdf_or_doc, manage_browser_daemon, run_browser_cli, run_cua_cli
 from local_kit.web_context import VALID_ZONES, WebContextStore
 
@@ -205,6 +208,28 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_trim = sub.add_parser("trim", help="Best-effort trim of local Basalt working set.")
     p_trim.add_argument("--reason", default="manual")
+
+    p_key = sub.add_parser("key", help="Manage Windows DPAPI-encrypted external API keys (no plaintext env fallback).")
+    key_sub = p_key.add_subparsers(dest="key_cmd", required=True)
+    p_kset = key_sub.add_parser("set", help="Store API key via interactive masked prompt (getpass).")
+    p_kset.add_argument("provider", choices=["gemini"])
+    p_kset.add_argument("--tier", required=True, choices=["paid", "free"], help="API billing tier guardrail.")
+    p_kstat = key_sub.add_parser("status", help="Show non-secret key configuration status.")
+    p_kstat.add_argument("provider", nargs="?", default="gemini", choices=["gemini"])
+    p_kdel = key_sub.add_parser("delete", help="Wipe and delete stored DPAPI key.")
+    p_kdel.add_argument("provider", choices=["gemini"])
+
+    p_dec = sub.add_parser("decide", help="2-zone privacy-routed Decision Engine (local Basalt vs Google Decision 2).")
+    p_dec.add_argument("--zone", choices=list(VALID_DECISION_ZONES), default="local")
+    p_dec.add_argument("--preset", choices=sorted(DECISION_PRESETS.keys()), default=None)
+    p_dec.add_argument("--questions", default=None, help="JSON string or file path defining noul/choice/score questions.")
+    p_dec.add_argument("--text", default=None, help="Input text to evaluate.")
+    p_dec.add_argument("--file", dest="file_path", default=None, help="Optional input text/PDF/DOCX file path.")
+    p_dec.add_argument("--image", dest="images", action="append", default=[], help="Optional image/screenshot path.")
+    p_dec.add_argument("--context", default=None, help="Optional rubric/requirements context.")
+    p_dec.add_argument("--redact-for-public", action="store_true", help="Auto-mask PII/secrets before public call (requires paid key).")
+    p_dec.add_argument("--redact-term", dest="redact_terms", action="append", default=[], help="Extra literal term to redact when --redact-for-public is used.")
+    p_dec.add_argument("--resolution", choices=list(VALID_RESOLUTIONS), default="medium")
     return parser
 
 
@@ -442,6 +467,42 @@ def main(argv: Optional[List[str]] = None) -> int:
             out = store.stats()
     elif args.command == "trim":
         out = trim_basalt_working_set(cfg, reason=args.reason)
+    elif args.command == "key":
+        if args.key_cmd == "set":
+            if not sys.stdin.isatty():
+                out = {
+                    "ok": False,
+                    "error_code": "ERR_TTY_REQUIRED",
+                    "error": "lk key set requires an interactive terminal (getpass) to avoid history/log exposure.",
+                }
+            else:
+                entered = getpass.getpass("Enter Gemini API key (input hidden): ")
+                try:
+                    out = store_gemini_key(entered, tier=args.tier)
+                except Exception as exc:
+                    out = {"ok": False, "error_code": "ERR_KEY_STORE_FAILED", "error": str(exc)}
+        elif args.key_cmd == "delete":
+            out = delete_gemini_key()
+        else:
+            out = get_gemini_key_status()
+    elif args.command == "decide":
+        stdin_text = None
+        if args.text is None and args.file_path is None and not sys.stdin.isatty():
+            stdin_text = sys.stdin.read()
+        out = run_decision(
+            zone=args.zone,
+            preset=args.preset,
+            questions=args.questions,
+            text=args.text if args.text is not None else stdin_text,
+            file_path=args.file_path,
+            image_paths=args.images,
+            context=args.context,
+            redact_for_public=bool(args.redact_for_public),
+            redact_terms=args.redact_terms,
+            resolution=args.resolution,
+            config=cfg,
+            track_override=args.track,
+        )
     else:
         parser.print_help()
         return 1

@@ -100,11 +100,35 @@ class VisionConfig:
 
 
 @dataclass
+class DecisionConfig:
+    model: str = "gemini-decision-2"
+    endpoint: str = "https://generativelanguage.googleapis.com/v1beta/decisions"
+    daily_limit: int = 200
+    max_input_chars: int = 200_000
+    max_images: int = 1
+    max_image_bytes: int = 10 * 1024 * 1024
+    timeout_sec: int = 30
+    usage_path: pathlib.Path = field(default_factory=lambda: PROJECT_ROOT / ".lk_state" / "decision_usage.json")
+
+    def __post_init__(self) -> None:
+        parsed = urlparse(self.endpoint)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise ValueError(f"decision.endpoint must use https, got {self.endpoint!r}")
+        self.usage_path = pathlib.Path(self.usage_path)
+        self.daily_limit = max(1, int(self.daily_limit))
+        self.max_input_chars = max(1000, int(self.max_input_chars))
+        self.max_images = max(1, int(self.max_images))
+        self.max_image_bytes = max(1024, int(self.max_image_bytes))
+        self.timeout_sec = max(1, int(self.timeout_sec))
+
+
+@dataclass
 class LocalKitConfig:
     active_track: str
     tracks: Dict[str, TrackConfig]
     cpu_rag: CpuRagConfig
     vision: VisionConfig
+    decision: DecisionConfig = field(default_factory=DecisionConfig)
     agent_handoff_language: str = "en"
     sensitive_extensions: List[str] = field(default_factory=list)
     sensitive_path_keywords: List[str] = field(default_factory=list)
@@ -202,13 +226,25 @@ class LocalKitConfig:
         vis_data["screenshot_dir"] = ss_dir
         vision = VisionConfig(**vis_data)
 
+        dec_data = dict(data.get("decision") or {})
+        raw_usage = dec_data.get("usage_path", ".lk_state/decision_usage.json")
+        usage_path = pathlib.Path(raw_usage)
+        if not usage_path.is_absolute():
+            usage_path = base_dir / usage_path
+        dec_data["usage_path"] = usage_path
+        decision = DecisionConfig(**dec_data)
+
+        sens_exts = {e.lower() for e in data.get("sensitive_extensions", [])}
+        sens_exts.add(".dpapi")
+
         return cls(
             active_track=str(data.get("active_track", "track-a-4b")),
             tracks=tracks,
             cpu_rag=cpu_rag,
             vision=vision,
+            decision=decision,
             agent_handoff_language=str(data.get("agent_handoff_language", "en")),
-            sensitive_extensions=[e.lower() for e in data.get("sensitive_extensions", [])],
+            sensitive_extensions=sorted(sens_exts),
             sensitive_path_keywords=[k.lower() for k in data.get("sensitive_path_keywords", [])],
             config_path=cfg_path,
         )

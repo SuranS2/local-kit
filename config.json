@@ -54,10 +54,19 @@
     "max_images_in_context": 1,
     "screenshot_dir": ".lk_state/screenshots"
   },
+  "decision": {
+    "model": "gemini-decision-2",
+    "endpoint": "https://generativelanguage.googleapis.com/v1beta/decisions",
+    "daily_limit": 200,
+    "max_input_chars": 200000,
+    "max_images": 1,
+    "timeout_sec": 30,
+    "usage_path": ".lk_state/decision_usage.json"
+  },
   "agent_handoff_language": "en",
   "sensitive_extensions": [
     ".env", ".pem", ".key", ".pfx", ".p12", ".crt", ".cer", ".der",
-    ".kdbx", ".jks", ".keystore", ".npmrc", ".pypirc", ".netrc",
+    ".kdbx", ".jks", ".keystore", ".dpapi", ".npmrc", ".pypirc", ".netrc",
     ".htpasswd", ".credentials", ".sqlite", ".sqlite3", ".db",
     ".hwp", ".hwpx", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
     ".pdf", ".pst", ".ost", ".eml", ".msg", ".vcf", ".csv"
