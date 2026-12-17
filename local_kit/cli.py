@@ -11,10 +11,16 @@ from typing import Any, Dict, List, Optional
 
 from local_kit.config import LocalKitConfig, redact_text, validate_loopback_url
 from local_kit.cpu_rag import CpuRagStore
-from local_kit.llm import ENGLISH_AGENT_SYSTEM_PROMPT, chat_local, check_track_health
+from local_kit.llm import (
+    ENGLISH_AGENT_SYSTEM_PROMPT,
+    chat_local,
+    check_track_health,
+    trim_basalt_working_set,
+)
 from local_kit.memory import VALID_CATEGORIES, AgentMemoryStore
 from local_kit.sdk_worker import run_sdk_extract, run_sdk_watch
 from local_kit.tools import analyze_pdf_or_doc, manage_browser_daemon, run_browser_cli, run_cua_cli
+from local_kit.web_context import VALID_ZONES, WebContextStore
 
 
 def _query_gpu_vram() -> Dict[str, Any]:
@@ -160,6 +166,45 @@ def build_parser() -> argparse.ArgumentParser:
     p_sw.add_argument("dir", help="Directory to watch/scan.")
     p_sw.add_argument("--once", action="store_true", help="Run a single scan and exit.")
     p_sw.add_argument("--report", default=None, help="Optional report JSON path.")
+
+    p_wc = sub.add_parser("web-ctx", help="CPU-only web context store (zone-isolated ARIA snapshots, epochs, checkpoints).")
+    p_wc.add_argument("--zone", choices=list(VALID_ZONES), default="cloud")
+    p_wc.add_argument("--db-dir", default=None)
+    wc_sub = p_wc.add_subparsers(dest="web_ctx_cmd", required=True)
+
+    def _wc_common(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--zone", choices=list(VALID_ZONES), default=argparse.SUPPRESS)
+        p.add_argument("--db-dir", default=argparse.SUPPRESS)
+
+    p_wci = wc_sub.add_parser("ingest", help="Ingest one ARIA snapshot into an epoch.")
+    _wc_common(p_wci)
+    p_wci.add_argument("session_id")
+    p_wci.add_argument("--url", required=True)
+    p_wci.add_argument("--aria", default=None)
+    p_wci.add_argument("--aria-file", default=None)
+    p_wci.add_argument("--receipt-json", default=None)
+    p_wci.add_argument("--max-epoch-turns", type=int, default=12)
+    p_wci.add_argument("--max-epoch-tokens", type=int, default=24000)
+
+    p_wcq = wc_sub.add_parser("query", help="FTS5 BM25 / LIKE query over stored snapshots.")
+    _wc_common(p_wcq)
+    p_wcq.add_argument("session_id")
+    p_wcq.add_argument("query")
+    p_wcq.add_argument("--limit", type=int, default=5)
+
+    p_wcc = wc_sub.add_parser("checkpoint", help="Generate deterministic CPU checkpoint without epoch reset.")
+    _wc_common(p_wcc)
+    p_wcc.add_argument("session_id")
+
+    p_wcs = wc_sub.add_parser("stats", help="Show non-sensitive store counts.")
+    _wc_common(p_wcs)
+
+    p_wcp = wc_sub.add_parser("purge", help="Delete all rows for a session.")
+    _wc_common(p_wcp)
+    p_wcp.add_argument("session_id")
+
+    p_trim = sub.add_parser("trim", help="Best-effort trim of local Basalt working set.")
+    p_trim.add_argument("--reason", default="manual")
     return parser
 
 
@@ -369,6 +414,34 @@ def main(argv: Optional[List[str]] = None) -> int:
             cfg=cfg,
             track_override=args.track,
         )
+    elif args.command == "web-ctx":
+        zone = getattr(args, "zone", None) or "cloud"
+        db_dir = getattr(args, "db_dir", None)
+        store = WebContextStore(zone=zone, config=cfg, db_dir=db_dir)
+        if args.web_ctx_cmd == "ingest":
+            if args.aria_file:
+                raw_aria = pathlib.Path(args.aria_file).read_text(encoding="utf-8", errors="replace")
+            else:
+                raw_aria = args.aria or ""
+            receipt = json.loads(args.receipt_json) if args.receipt_json else None
+            out = store.ingest(
+                args.session_id,
+                args.url,
+                raw_aria,
+                action_receipt=receipt,
+                max_epoch_turns=args.max_epoch_turns,
+                max_epoch_tokens=args.max_epoch_tokens,
+            )
+        elif args.web_ctx_cmd == "query":
+            out = store.query(args.session_id, args.query, limit=args.limit)
+        elif args.web_ctx_cmd == "checkpoint":
+            out = store.checkpoint(args.session_id)
+        elif args.web_ctx_cmd == "purge":
+            out = store.purge(args.session_id)
+        else:
+            out = store.stats()
+    elif args.command == "trim":
+        out = trim_basalt_working_set(cfg, reason=args.reason)
     else:
         parser.print_help()
         return 1

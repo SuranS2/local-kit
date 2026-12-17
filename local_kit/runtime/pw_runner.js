@@ -180,9 +180,25 @@ class BrowserDaemon {
       page = await eng.context.newPage();
     }
     const tabId = `tab_${++this.tabSeq}`;
-    this.tabs.set(tabId, { page, engineKey: eng.key, browserType, lastAria: "" });
+    const rec = {
+      page,
+      engineKey: eng.key,
+      browserType,
+      lastAria: "",
+      last_http_status: null,
+      turnStats: { actions_executed: 0, filled_count: 0, clicked_count: 0 },
+    };
+    this.tabs.set(tabId, rec);
+    page.on("response", (resp) => {
+      try {
+        if (resp.frame() === page.mainFrame() && typeof resp.status() === "number") {
+          rec.last_http_status = resp.status();
+        }
+      } catch (_) {}
+    });
     if (req.url) {
-      await page.goto(req.url, { waitUntil: "domcontentloaded", timeout: 25000 });
+      const resp = await page.goto(req.url, { waitUntil: "domcontentloaded", timeout: 25000 });
+      if (resp) rec.last_http_status = resp.status();
     }
     return tabId;
   }
@@ -194,7 +210,8 @@ class BrowserDaemon {
         if (req.url && req.navigate_if_same !== false) {
           const cur = rec.page.url();
           if (cur !== req.url) {
-            await rec.page.goto(req.url, { waitUntil: "domcontentloaded", timeout: 25000 });
+            const resp = await rec.page.goto(req.url, { waitUntil: "domcontentloaded", timeout: 25000 });
+            if (resp) rec.last_http_status = resp.status();
           }
         }
         return req.tab_id;
@@ -204,32 +221,44 @@ class BrowserDaemon {
     return await this.openTab(req);
   }
 
-  async runActions(page, actions) {
+  async runActions(page, actions, rec) {
     const logs = [];
+    const stats = (rec && rec.turnStats) || { actions_executed: 0, filled_count: 0, clicked_count: 0 };
     for (const act of actions || []) {
       const type = act.type;
       if (type === "goto" && act.url) {
-        await page.goto(act.url, { waitUntil: "domcontentloaded", timeout: 25000 });
+        const resp = await page.goto(act.url, { waitUntil: "domcontentloaded", timeout: 25000 });
+        if (resp && rec) rec.last_http_status = resp.status();
+        stats.actions_executed += 1;
         logs.push(`goto ${act.url}`);
       } else if (type === "wait") {
         await page.waitForTimeout(Number(act.ms || 1000));
+        stats.actions_executed += 1;
         logs.push(`waited ${act.ms || 1000}ms`);
       } else if (type === "click" && act.selector) {
         const loc = resolveLocator(page, act.selector);
         await assertSafeClickLocator(loc, act.selector);
         await loc.click({ timeout: 10000 });
         await page.waitForTimeout(350);
+        stats.actions_executed += 1;
+        stats.clicked_count += 1;
         logs.push(`clicked ${act.selector}`);
       } else if (type === "fill" && act.selector) {
         await resolveLocator(page, act.selector).fill(String(act.value ?? ""), { timeout: 10000 });
+        stats.actions_executed += 1;
+        stats.filled_count += 1;
         logs.push(`filled ${act.selector}`);
       } else if (type === "press_sequentially" && act.selector) {
         const loc = resolveLocator(page, act.selector);
         await loc.click({ timeout: 10000 });
         await loc.pressSequentially(String(act.value ?? ""), { delay: Number(act.delay_ms || 35) });
+        stats.actions_executed += 1;
+        stats.filled_count += 1;
         logs.push(`typed_seq ${act.selector}`);
       } else if (type === "type" && act.selector) {
         await resolveLocator(page, act.selector).type(String(act.value ?? ""), { timeout: 10000 });
+        stats.actions_executed += 1;
+        stats.filled_count += 1;
         logs.push(`typed ${act.selector}`);
       } else if (type === "press" && act.key) {
         if (act.selector) {
@@ -238,19 +267,24 @@ class BrowserDaemon {
           await page.keyboard.press(String(act.key));
         }
         await page.waitForTimeout(350);
+        stats.actions_executed += 1;
         logs.push(`pressed ${act.key}`);
       } else if (type === "select" && act.selector) {
         await resolveLocator(page, act.selector).selectOption(act.value, { timeout: 10000 });
+        stats.actions_executed += 1;
         logs.push(`selected ${act.selector}`);
       } else if (type === "check" && act.selector) {
         await resolveLocator(page, act.selector).setChecked(act.checked !== false, { timeout: 10000 });
+        stats.actions_executed += 1;
         logs.push(`checked ${act.selector}`);
       } else if (type === "hover" && act.selector) {
         await resolveLocator(page, act.selector).hover({ timeout: 10000 });
+        stats.actions_executed += 1;
         logs.push(`hovered ${act.selector}`);
       } else if (type === "scroll") {
         await page.evaluate((y) => window.scrollBy(0, y), Number(act.y || 600));
         await page.waitForTimeout(250);
+        stats.actions_executed += 1;
         logs.push(`scrolled ${act.y || 600}px`);
       }
     }
@@ -319,6 +353,42 @@ class BrowserDaemon {
       formFields = kept;
     }
 
+    let toastText = "";
+    try {
+      toastText = await page.evaluate(() => {
+        const els = Array.from(
+          document.querySelectorAll('[role="alert"], [role="status"], .toast, .snackbar'),
+        );
+        const texts = [];
+        for (const el of els) {
+          const r = el.getBoundingClientRect();
+          const st = window.getComputedStyle(el);
+          if (
+            r.width > 0 &&
+            r.height > 0 &&
+            st.visibility !== "hidden" &&
+            st.display !== "none" &&
+            Number(st.opacity || 1) > 0
+          ) {
+            const t = (el.innerText || el.textContent || "").trim();
+            if (t) texts.push(t);
+          }
+        }
+        return texts.join(" ").slice(0, 200);
+      });
+    } catch (_) {
+      toastText = "";
+    }
+    const stats = rec.turnStats || { actions_executed: 0, filled_count: 0, clicked_count: 0 };
+    const receipt = {
+      url: meta.final_url,
+      actions_executed: Number(stats.actions_executed || 0),
+      filled_count: Number(stats.filled_count || 0),
+      clicked_count: Number(stats.clicked_count || 0),
+      last_http_status: rec.last_http_status === undefined ? null : rec.last_http_status,
+      toast_text: String(toastText || "").slice(0, 200),
+    };
+
     return {
       tab_id: tabId,
       browser: rec.browserType,
@@ -330,6 +400,7 @@ class BrowserDaemon {
       form_fields: formFields,
       final_submit_clicked: false,
       screenshot_path: screenshotPath,
+      receipt,
     };
   }
 
@@ -366,7 +437,8 @@ class BrowserDaemon {
 
     const tabId = await this.ensureTab(req);
     const rec = this.tabs.get(tabId);
-    const actionLogs = await this.runActions(rec.page, req.actions);
+    rec.turnStats = { actions_executed: 0, filled_count: 0, clicked_count: 0 };
+    const actionLogs = await this.runActions(rec.page, req.actions, rec);
     const state = await this.captureState(tabId, req);
     return { ok: true, action_logs: actionLogs, ...state };
   }

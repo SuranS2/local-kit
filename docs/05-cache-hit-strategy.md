@@ -38,7 +38,7 @@ flowchart TD
 
 ### Basalt-Ada 3-Tier KV Retention
 Configured in `basalt_config.json` (`qwen4-2.65`, `96K` `k8v4`, `--ple-io direct`, `dflash2`):
-- **Tier 1 (`checkpoint-pool-mib: 512`, `prompt-cache: 3`, `prompt-cache-root: 1024`)**: Caches system prompt + recent checkpoints in page-locked memory.
+- **Tier 1 (`checkpoint-pool-mib: 512`, `prompt-cache: 2`, `kv-resident: 20480`, `prompt-cache-root: 1024`)**: Caches system prompt + recent checkpoints in page-locked memory with 20K resident QSA KV cells in VRAM.
 - **Tier 2 (`conversation-cache-mib: 1024`, `slots: 4`, `min-tokens: 2048`, `min-free-mib: 2560`, `eviction: "value"`)**: Keeps up to 4 displaced conversations in RAM (only while >=2.5 GiB physical RAM stays free above `ram-reserve-mib: 2048`) when alternating between `pi` and `local-kit`.
 - **Tier 3 (`conversation-cache-disk-mib: 4096`, `disk-queue-mib: 1536`, `idle-unload: 600`)**: Saves `>=8,192`-token conversations to NVMe SSD (`D:/models/basalt/conv_cache`) before `600s` idle unload or `Magnitude 4B` GPU swaps (`POST /unload`).
 - **Observability**: `local_kit/llm.py` extracts `cached_tokens` & `cache_hit_pct` on every request, and `lk status` surfaces live `/metrics` `conversation` stats.

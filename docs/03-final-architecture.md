@@ -5,7 +5,7 @@
 ```mermaid
 flowchart TD
     CP["컨트롤 플레인: Antigravity (worker-bridge MCP) · Orca · Herdr · agy"]
-    CP -->|"코드·브라우징 오프로딩\n(OpenCode V2 :28894)"| OC["OpenCode Go (code worktree / browse Edge ext)"]
+    CP -->|"코드·브라우징 오프로딩\n(OpenCode V2 :28894)"| OC["OpenCode Go (code worktree / browse → Aside CLI)"]
     CP -->|"문서·검색·민감·메모리·Playwright·UIA\n(순수 CLI + local-sensitive)"| LK["local-kit CLI (lk)"]
 
     LK --> CPU["8845HS CPU + 여유 RAM (VRAM 0 MiB)\nSQLite FTS5 + qwen3-embedding:0.6b (num_gpu=0)\nRAG · 에이전트 메모리(lk mem) · PyMuPDF · Playwright · UIA"]

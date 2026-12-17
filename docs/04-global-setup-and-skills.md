@@ -6,7 +6,7 @@ Sanitized reference of the verified local setup across **Antigravity**, **`pi`**
 
 | Service | Endpoint | Model & Key Settings | Role |
 | :--- | :--- | :--- | :--- |
-| `LocalAI-Basalt` | `http://127.0.0.1:18080/v1` | `Qwen4-35B-A3B-EXL3-2.65.basalt`, `96K` (`98,304`), `kv: k8v4`, `ple-io: direct`, `drafter: dflash2` (`spec: 8`), `vision: dynamic`, `idle-unload: 600`, `vram-reserve-mib: 1024`, `ram-reserve-mib: 2048`, `prompt-cache: 3`, `prompt-cache-root: 1024`, `conversation-cache-mib: 1024`, `conversation-cache-disk-mib: 4096`, `expert-profile-save`, `script-filter: auto`, `reasoning-effort: none` | Primary local coding, long-context, dense PDF/vision worker |
+| `LocalAI-Basalt` | `http://127.0.0.1:18080/v1` | `Qwen4-35B-A3B-EXL3-2.65.basalt`, `96K` (`98,304`), `kv: k8v4`, `ple-io: direct`, `drafter: dflash2` (`spec: 8`), `vision: dynamic`, `idle-unload: 600`, `vram-reserve-mib: 1024`, `ram-reserve-mib: 2048`, `prompt-cache: 2`, `kv-resident: 20480`, `prompt-cache-root: 1024`, `conversation-cache-mib: 1024`, `conversation-cache-disk-mib: 4096`, `expert-profile-save`, `script-filter: auto`, `reasoning-effort: none` | Primary local coding, long-context, dense PDF/vision worker |
 | `LocalAI-Magnitude` | `http://127.0.0.1:10100/inference/v1` | `Qwen3.5-4B-UD-Q6_K_XL` (`DFlash`), `32K` (`32,768`), vision enabled, `reasoning: false` | Standby only (excluded from `worker-bridge` routing to preserve Basalt KV cache) |
 | `Ollama` | `http://127.0.0.1:11434` | `qwen3-embedding:0.6b` (`num_gpu=0`) | CPU-only local RAG & memory embeddings (`0 MiB` VRAM) |
 
@@ -28,7 +28,7 @@ Sanitized reference of the verified local setup across **Antigravity**, **`pi`**
 
 | Harness | Global Instruction | Hooks / Extensions | Skills | MCP |
 | :--- | :--- | :--- | :--- | :--- |
-| **Antigravity** | `~/.gemini/GEMINI.md` | `~/.gemini/config/hooks.json` (`orca-status`, `rtk-rewrite` `PreToolUse`, `disabled-caps-hint` `SessionStart`) | `ponytail`, `security-audit`, `ui-ux-pro-max`, `hybrid-orchestration`, `korean-job-application`, `worker-delegation` (`egm`, `figma`, `android-cli-plugin`, `chrome-devtools-plugin`, `gemini-api` disabled) | `worker-bridge-mcp` (`worker-bridge` plugin, 3 tools); `lsp-mcp` (`cclsp`, disabled by default) |
+| **Antigravity** | `~/.gemini/GEMINI.md` | `~/.gemini/config/hooks.json` (`orca-status`, `rtk-rewrite` `PreToolUse`, `disabled-caps-hint` `SessionStart`) | `ponytail`, `security-audit`, `ui-ux-pro-max`, `hybrid-orchestration`, `korean-job-application`, `worker-delegation` (`egm`, `figma`, `android-cli-plugin`, `chrome-devtools-plugin`, `gemini-api` disabled) | `worker-bridge-mcp` (`worker-bridge` plugin, 5 model tools + app-only monitor/GPU tools); `lsp-mcp` (`cclsp`, disabled by default) |
 | **`pi` (`1.9.0`)** | `~/.pi/agent/AGENTS.md` | `~/.pi/agent/extensions/gpu-guard.js`, `rtk.ts` | `hybrid-orchestration`, `ponytail` (Junction) | Built-in supported, none attached |
-| **OpenCode** | `~/.config/opencode/AGENTS.md` (`opencode.jsonc`: `opencode-go/deepseek-v4.1-flash`, ZDR fallback `glm-5.3*`) | — | — | `browse` (`browse.exe mcp`), `mcp_apps: false` |
+| **OpenCode** | `~/.config/opencode/AGENTS.md` (`opencode.jsonc`: `opencode-go/deepseek-v4.1-flash`, ZDR fallback `glm-5.3*`; `cli.json`: `debug.turn_tokens: true`) | — | `aside-browser` (`~/.config/opencode/skills`) | `browse` (`disabled: true`, `--tools execute` opt-in), `mcp_apps: false` |
 | **Claude Code** | `~/.claude/CLAUDE.md` + `RTK.md` | `~/.claude/settings.json` (Orca hook preserved + RTK hook) | — | — |
