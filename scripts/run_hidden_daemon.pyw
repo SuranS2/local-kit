@@ -21,7 +21,7 @@ JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 
 LOG_DIR = Path(r"C:\dev\local-kit\.lk_state\logs")
-BASALT_DIR = Path(r"D:\models\basalt\app\basalt-v0.7.2-ada.4-windows-x64")
+BASALT_DIR = Path(r"D:\models\basalt\app\basalt-v0.9.0-ada.1-windows-x64")
 BASALT_EXE = BASALT_DIR / "bin" / "basalt.exe"
 BASALT_PY = BASALT_DIR / ".venv" / "Scripts" / "python.exe"
 BASALT_CFG = Path(r"D:\models\basalt\basalt_config.json")

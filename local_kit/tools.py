@@ -148,7 +148,8 @@ def analyze_pdf_or_doc(
     question: str,
     *,
     start_page: int = 1,
-    end_page: int = 5,
+    end_page: int = 15,
+    max_chars: int = 60000,
     use_vision: bool = False,
     track_override: Optional[str] = None,
     think: Optional[bool] = None,
@@ -190,9 +191,12 @@ def analyze_pdf_or_doc(
         document = docx.Document(str(p))
         extracted_parts.append("\n".join(para.text for para in document.paragraphs if para.text.strip()))
     else:
-        extracted_parts.append(p.read_text(encoding="utf-8", errors="replace")[:16000])
+        extracted_parts.append(p.read_text(encoding="utf-8", errors="replace"))
 
-    body = "\n\n".join(extracted_parts)[:16000]
+    full_body = "\n\n".join(extracted_parts)
+    raw_chars = len(full_body)
+    body = full_body[:max_chars]
+    truncated = raw_chars > max_chars
     prompt = (
         f"Task: {question}\n"
         f"Source file: {p.name}\n"
@@ -208,6 +212,8 @@ def analyze_pdf_or_doc(
     )
     res["source_file"] = str(p)
     res["saved_images"] = image_paths
+    res["truncated"] = truncated
+    res["raw_chars"] = raw_chars
     return res
 
 

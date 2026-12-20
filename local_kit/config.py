@@ -59,7 +59,7 @@ class TrackConfig:
     backend: str  # "ollama" | "llama_server" | "openai"
     base_url: str
     model: str
-    num_ctx: int = 98304
+    num_ctx: int = 114688
     vision_supported: bool = True
     mmproj_cpu_only: bool = False
     default_think: bool = False

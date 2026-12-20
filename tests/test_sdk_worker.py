@@ -197,6 +197,16 @@ class TestScanWatchDir(unittest.TestCase):
             self.assertIn("EMAIL_ADDRESS", sensitive["redacted_types"])
 
 
+class TestExtractInputCap(unittest.TestCase):
+    def test_extract_caps_each_file_at_60000_chars(self) -> None:
+        self.assertEqual(sdk_worker._MAX_EXTRACT_CHARS_PER_FILE, 60000)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "long.txt"
+            path.write_text("X" * 70000, encoding="utf-8")
+            text = sdk_worker.read_local_extract_inputs([str(path)])
+        self.assertEqual(text.count("X"), 60000)
+
+
 class TestCliParsers(unittest.TestCase):
     def test_build_parser_accepts_sdk_extract_and_sdk_watch_once(self) -> None:
         parser = cli.build_parser()

@@ -1,14 +1,20 @@
 """Unit tests for local-kit: security guards, CPU RAG, Agent Memory, Track A/B adapters, browser daemon."""
 
+import contextlib
+import io
+import json
 import pathlib
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
+from local_kit import cli
 from local_kit.config import CpuRagConfig, LocalKitConfig, TrackConfig, redact_text, validate_loopback_url
 from local_kit.cpu_rag import CpuRagStore
-from local_kit.llm import apply_single_frame_sliding_window, chat_local
+from local_kit.llm import _extract_metrics, apply_single_frame_sliding_window, chat_local
 from local_kit.memory import AgentMemoryStore
-from local_kit.tools import manage_browser_daemon
+from local_kit.tools import analyze_pdf_or_doc, manage_browser_daemon
 
 
 class TestConfigAndSecurity(unittest.TestCase):
@@ -224,7 +230,8 @@ class TestTrackABAndVisionWindow(unittest.TestCase):
         self.assertFalse(res_def["think"])
         self.assertNotIn("sk-proj-1234567890", res_def["response"])
         self.assertEqual(captured[0][1]["min_p"], 0.05)
-        self.assertIn("133713", captured[0][1]["logit_bias"])
+        self.assertEqual(cfg.tracks["basalt-2.65"].logit_bias, {})
+        self.assertNotIn("logit_bias", captured[0][1])
 
         res_think = chat_local("Debug code", config=cfg, track_override="2.65", think=True, http_post_fn=fake_post)
         self.assertTrue(res_think["ok"])
@@ -236,7 +243,7 @@ class TestTrackABAndVisionWindow(unittest.TestCase):
         self.assertTrue(res_4b["ok"])
         self.assertEqual(res_4b["track"], "magnitude-4b")
         self.assertEqual(cfg.current_track("4b").num_ctx, 32768)
-        self.assertEqual(cfg.current_track("2.65").num_ctx, 98304)
+        self.assertEqual(cfg.current_track("2.65").num_ctx, 114688)
         self.assertEqual(captured[2][1]["min_p"], 0.0)
         self.assertNotIn("logit_bias", captured[2][1])
         self.assertNotIn("response_format", captured[2][1])
@@ -260,6 +267,134 @@ class TestTrackABAndVisionWindow(unittest.TestCase):
         res_fail = chat_local("Secret", config=cfg, track_override="2.65", http_post_fn=offline_post)
         self.assertFalse(res_fail["ok"])
         self.assertEqual(res_fail["error_code"], "ERR_LOCAL_PROVIDER_UNAVAILABLE")
+
+    def test_extract_metrics_captures_optional_basalt_read_timings(self) -> None:
+        resp = {
+            "choices": [{"message": {"content": "ok"}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+            "timings": {
+                "prompt_per_second": 1500.0,
+                "predicted_per_second": 113.0,
+                "read_ms": 181.5,
+                "read_per_second": 72168.0,
+            },
+        }
+        metrics = _extract_metrics("openai", resp, 1.2)
+        self.assertEqual(metrics["read_ms"], 181.5)
+        self.assertEqual(metrics["read_per_second"], 72168.0)
+        self.assertEqual(metrics["prefill_tok_s"], 1500.0)
+        self.assertEqual(metrics["decode_tok_s"], 113.0)
+
+        metrics_no_read = _extract_metrics(
+            "openai",
+            {
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2},
+                "timings": {"prompt_per_second": 100.0, "predicted_per_second": 50.0},
+            },
+            0.5,
+        )
+        self.assertNotIn("read_ms", metrics_no_read)
+        self.assertNotIn("read_per_second", metrics_no_read)
+
+
+class TestSensitiveAndPdfTruncation(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmpdir.name)
+        self.cfg = LocalKitConfig.load()
+
+    def tearDown(self) -> None:
+        self.tmpdir.cleanup()
+
+    def test_read_local_files_for_sensitive_reports_text_truncation(self) -> None:
+        path = self.root / "secret.txt"
+        path.write_text("A" * 100, encoding="utf-8")
+
+        combined, truncated = cli._read_local_files_for_sensitive([str(path)], max_chars=10)
+        self.assertIn("--- File: secret.txt ---\n" + "A" * 10, combined)
+        self.assertEqual(
+            truncated,
+            [{"file": "secret.txt", "original_chars": 100, "kept_chars": 10}],
+        )
+
+        _combined_all, truncated_none = cli._read_local_files_for_sensitive([str(path)], max_chars=1000)
+        self.assertEqual(truncated_none, [])
+
+    def test_read_local_files_for_sensitive_reports_pdf_page_cap(self) -> None:
+        pdf_path = self.root / "doc.pdf"
+        pdf_path.write_bytes(b"%PDF-1.4 placeholder")
+
+        class FakePage:
+            def __init__(self, text: str) -> None:
+                self.text = text
+
+            def get_text(self, mode: str) -> str:
+                return self.text
+
+        class FakeDoc:
+            def __init__(self, pages):
+                self._pages = pages
+
+            def __len__(self) -> int:
+                return len(self._pages)
+
+            def __getitem__(self, item):
+                return self._pages[item]
+
+            def close(self) -> None:
+                pass
+
+        pages = [FakePage(t) for t in ("aaaa", "bbbb", "cccc", "dddd")]
+        fake_fitz = mock.Mock()
+        fake_fitz.open.return_value = FakeDoc(pages)
+        with mock.patch.dict(sys.modules, {"fitz": fake_fitz}):
+            combined, truncated = cli._read_local_files_for_sensitive(
+                [str(pdf_path)], max_chars=60000, max_pdf_pages=2
+            )
+        self.assertIn("aaaa\nbbbb", combined)
+        self.assertNotIn("cccc", combined)
+        full_chars = len("aaaa\nbbbb\ncccc\ndddd")
+        kept_chars = len("aaaa\nbbbb")
+        self.assertEqual(
+            truncated,
+            [{"file": "doc.pdf", "original_chars": full_chars, "kept_chars": kept_chars}],
+        )
+
+    def test_sensitive_cli_json_includes_truncated_files(self) -> None:
+        path = self.root / "secret.txt"
+        path.write_text("B" * 50, encoding="utf-8")
+        buf = io.StringIO()
+        with mock.patch.object(cli, "chat_local", return_value={"ok": True, "response": "ok"}):
+            with contextlib.redirect_stdout(buf):
+                rc = cli.main(["sensitive", "Summarize", "--file", str(path), "--max-chars", "7"])
+        self.assertEqual(rc, 0)
+        out = json.loads(buf.getvalue())
+        self.assertTrue(out["sensitive_isolated"])
+        self.assertEqual(
+            out["truncated_files"],
+            [{"file": "secret.txt", "original_chars": 50, "kept_chars": 7}],
+        )
+
+    def test_parser_defaults_for_sensitive_and_pdf(self) -> None:
+        parser = cli.build_parser()
+        sens = parser.parse_args(["sensitive", "question"])
+        self.assertEqual(sens.max_chars, 60000)
+        pdf = parser.parse_args(["pdf", "doc.pdf", "question"])
+        self.assertEqual(pdf.max_chars, 60000)
+        self.assertEqual(pdf.end_page, 15)
+
+    def test_analyze_pdf_or_doc_reports_truncation_and_raw_chars(self) -> None:
+        path = self.root / "notes.txt"
+        path.write_text("C" * 30, encoding="utf-8")
+        with mock.patch("local_kit.tools.chat_local", return_value={"ok": True, "response": "ok"}):
+            res = analyze_pdf_or_doc(str(path), "Summarize", max_chars=10, config=self.cfg)
+        self.assertTrue(res["truncated"])
+        self.assertEqual(res["raw_chars"], 30)
+
+        with mock.patch("local_kit.tools.chat_local", return_value={"ok": True, "response": "ok"}):
+            res_full = analyze_pdf_or_doc(str(path), "Summarize", max_chars=1000, config=self.cfg)
+        self.assertFalse(res_full["truncated"])
+        self.assertEqual(res_full["raw_chars"], 30)
 
 
 class TestRecruiterPlaybookAndGuards(unittest.TestCase):

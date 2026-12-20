@@ -24,7 +24,7 @@ ENGLISH_AGENT_SYSTEM_PROMPT = (
 HttpPostFn = Callable[[str, Dict[str, Any], int], Dict[str, Any]]
 
 
-def _default_http_post(url: str, payload: Dict[str, Any], timeout: int = 180) -> Dict[str, Any]:
+def _default_http_post(url: str, payload: Dict[str, Any], timeout: int = 240) -> Dict[str, Any]:
     validate_loopback_url(url, "local_llm_url")
     req = urllib.request.Request(
         url,
@@ -167,7 +167,7 @@ def _extract_metrics(backend: str, resp: Dict[str, Any], wall_s: float) -> Dict[
     cache_hit_pct = round(min(cached, pt) / pt * 100.0, 1) if pt > 0 and cached > 0 else 0.0
     p_ms = float(timings.get("prompt_ms") or 0.0)
     e_ms = float(timings.get("predicted_ms") or 0.0)
-    return {
+    out = {
         "prompt_tokens": pt,
         "cached_tokens": cached,
         "cache_hit_pct": cache_hit_pct,
@@ -177,6 +177,11 @@ def _extract_metrics(backend: str, resp: Dict[str, Any], wall_s: float) -> Dict[
         "load_s": 0.0,
         "wall_s": round(wall_s, 3),
     }
+    if timings.get("read_ms") is not None:
+        out["read_ms"] = timings["read_ms"]
+    if timings.get("read_per_second") is not None:
+        out["read_per_second"] = timings["read_per_second"]
+    return out
 
 
 def ensure_other_gpu_model_unloaded(target_track: TrackConfig, cfg: LocalKitConfig) -> List[str]:
@@ -535,7 +540,7 @@ def chat_local(
             }
             if response_format is not None or json_mode:
                 payload["format"] = "json"
-            resp = poster(url, payload, 180)
+            resp = poster(url, payload, 240)
             raw_text = str(resp.get("message", {}).get("content", "")).strip()
         else:
             url = track.base_url.rstrip("/") + "/chat/completions"
@@ -566,7 +571,7 @@ def chat_local(
                 payload["response_format"] = dict(response_format)
             elif json_mode:
                 payload["response_format"] = {"type": "json_object"}
-            resp = poster(url, payload, 180)
+            resp = poster(url, payload, 240)
             choices = resp.get("choices") or []
             raw_text = str((choices[0].get("message") or {}).get("content", "")).strip() if choices else ""
 

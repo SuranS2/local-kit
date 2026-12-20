@@ -11,7 +11,7 @@ flowchart TD
     subgraph Local["Local Stack (Basalt-Ada qwen4-2.65 · Gold P31 2TB)"]
         L1["Tier 1: VRAM/Pinned Checkpoint Pool (512 MiB)<br/>system prompt >=1024 tok + recent turns"]
         L2["Tier 2: RAM Conversation Cache (1024 MiB · eviction=value)<br/>Up to 4 conversations >=2048 tok parked during prefix switches"]
-        L3["Tier 3: NVMe Disk Cache (4096 MiB · D:/models/basalt/conv_cache)<br/>Conversations >=8192 tok preserved across 600s idle-unload & GPU swaps"]
+        L3["Tier 3: NVMe Disk Cache (8192 MiB · D:/models/basalt/conv_cache)<br/>Conversations >=8192 tok preserved across 180s conversation-idle & 600s idle-unload"]
         L1 -->|"Prefix displaced"| L2
         L2 -->|"RAM pressure / unload"| L3
         L3 -->|"Matching prefix returns"| L1
@@ -37,16 +37,16 @@ flowchart TD
 ## 2. Local Inference Cache Tiers (`Basalt-Ada` + `pi` + `local-kit`)
 
 ### Basalt-Ada 3-Tier KV Retention
-Configured in `basalt_config.json` (`qwen4-2.65`, `96K` `k8v4`, `--ple-io direct`, `dflash2`):
+Configured in `basalt_config.json` (`qwen4-2.65`, Basalt-Ada v0.9, `112K` (`114,688`) `k8v4`, `script-filter: auto`, `--ple-io direct`, `dflash2`):
 - **Tier 1 (`checkpoint-pool-mib: 512`, `prompt-cache: 2`, `kv-resident: 20480`, `prompt-cache-root: 1024`)**: Caches system prompt + recent checkpoints in page-locked memory with 20K resident QSA KV cells in VRAM.
 - **Tier 2 (`conversation-cache-mib: 1024`, `slots: 4`, `min-tokens: 2048`, `min-free-mib: 2560`, `eviction: "value"`)**: Keeps up to 4 displaced conversations in RAM (only while >=2.5 GiB physical RAM stays free above `ram-reserve-mib: 2048`) when alternating between `pi` and `local-kit`.
-- **Tier 3 (`conversation-cache-disk-mib: 4096`, `disk-queue-mib: 1536`, `idle-unload: 600`)**: Saves `>=8,192`-token conversations to NVMe SSD (`D:/models/basalt/conv_cache`) before `600s` idle unload or `Magnitude 4B` GPU swaps (`POST /unload`).
+- **Tier 3 (`conversation-cache-disk-mib: 8192`, `disk-queue-mib: 1536`, `conversation-idle-seconds: 180`, `idle-unload: 600`)**: Saves `>=8,192`-token conversations to NVMe SSD (`D:/models/basalt/conv_cache`) on `180s` conversation idle or before `600s` model idle-unload (`LocalAI-Magnitude` disabled by default).
 - **Observability**: `local_kit/llm.py` extracts `cached_tokens` & `cache_hit_pct` on every request, and `lk status` surfaces live `/metrics` `conversation` stats.
 
 ### `pi` & Single-GPU Rules (`~/.pi/agent/AGENTS.md`)
 - Do not bounce `basalt` ↔ `magnitude` or toggle `reasoning_effort` mid-task unless needed.
 - On `Qwen3.5-4B` (`32K`), `/compact` or open a new session around `16K`.
-- On `qwen4-2.65` (`96K`), use `/tree` branches to preserve shared prefixes across experiments.
+- On `qwen4-2.65` (`112K` / `114,688`), use `/tree` branches to preserve shared prefixes across experiments.
 
 ---
 

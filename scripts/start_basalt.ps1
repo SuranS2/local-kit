@@ -2,11 +2,11 @@
 .SYNOPSIS
   Launch Basalt-Ada local inference server (EXL3 2.65 default + EXL3 3.17 on-demand swap) on 127.0.0.1:18080.
 .DESCRIPTION
-  Runs Basalt-Ada v0.7.2-ada.4 with 96K elastic k8v4 KV cache, DFlash2 speculative decoding,
+  Runs Basalt-Ada v0.9.0-ada.1 with 96K elastic k8v4 KV cache, DFlash2 speculative decoding,
   dynamic vision encoder + media-cache, 300s idle VRAM unload, and GBNF grammar support.
 #>
 param(
-    [string]$BasaltDir = "D:\models\basalt\app\basalt-v0.7.2-ada.4-windows-x64",
+    [string]$BasaltDir = "D:\models\basalt\app\basalt-v0.9.0-ada.1-windows-x64",
     [string]$ConfigPath = "D:\models\basalt\basalt_config.json",
     [switch]$DisableGbnf,
     [switch]$Lazy,

@@ -44,7 +44,7 @@ if (-not (Test-PortListening 18080)) {
         Start-ScheduledTask -TaskName "LocalAI-Basalt"
         Write-Output "STARTED (Task Scheduler): LocalAI-Basalt (--lazy, 127.0.0.1:18080)"
     } else {
-        $pyw = "D:\models\basalt\app\basalt-v0.7.2-ada.4-windows-x64\.venv\Scripts\pythonw.exe"
+        $pyw = "D:\models\basalt\app\basalt-v0.9.0-ada.1-windows-x64\.venv\Scripts\pythonw.exe"
         $runner = Join-Path $PSScriptRoot "run_hidden_daemon.pyw"
         if ((Test-Path $pyw) -and (Test-Path $runner)) {
             Start-Process -FilePath $pyw -ArgumentList @($runner, "basalt") -WindowStyle Hidden | Out-Null
@@ -61,7 +61,7 @@ if (-not (Test-PortListening 10100)) {
         Start-ScheduledTask -TaskName "LocalAI-Magnitude"
         Write-Output "STARTED (Task Scheduler): LocalAI-Magnitude (127.0.0.1:10100)"
     } else {
-        $pyw = "D:\models\basalt\app\basalt-v0.7.2-ada.4-windows-x64\.venv\Scripts\pythonw.exe"
+        $pyw = "D:\models\basalt\app\basalt-v0.9.0-ada.1-windows-x64\.venv\Scripts\pythonw.exe"
         $runner = Join-Path $PSScriptRoot "run_hidden_daemon.pyw"
         if ((Test-Path $pyw) -and (Test-Path $runner)) {
             Start-Process -FilePath $pyw -ArgumentList @($runner, "magnitude") -WindowStyle Hidden | Out-Null

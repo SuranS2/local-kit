@@ -85,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sens = sub.add_parser("sensitive", help="Process sensitive text/files strictly on-device in English with redaction.")
     p_sens.add_argument("prompt", help="Prompt or sensitive text.")
     p_sens.add_argument("--file", dest="files", action="append", default=[], help="Sensitive local file path (repeatable).")
+    p_sens.add_argument("--max-chars", type=int, default=60000, help="Maximum extracted characters per file (default: 60000).")
     p_sens.add_argument("--think", action="store_true")
 
     p_rag = sub.add_parser("rag", help="8845HS CPU-only Hybrid RAG (BM25 + num_gpu=0 embeddings -> 0 MB VRAM).")
@@ -128,7 +129,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_pdf.add_argument("file_path", help="Path to PDF/DOCX/image.")
     p_pdf.add_argument("question", help="Extraction or summary question.")
     p_pdf.add_argument("--start-page", type=int, default=1)
-    p_pdf.add_argument("--end-page", type=int, default=5)
+    p_pdf.add_argument("--end-page", type=int, default=15)
+    p_pdf.add_argument("--max-chars", type=int, default=60000, help="Maximum extracted characters (default: 60000).")
     p_pdf.add_argument("--vision", action="store_true", help="Render PDF pages as images for local vision.")
     p_pdf.add_argument("--think", action="store_true")
 
@@ -233,28 +235,56 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _read_local_files_for_sensitive(files: List[str]) -> str:
+def _read_local_files_for_sensitive(
+    files: List[str],
+    max_chars: int = 60000,
+    max_pdf_pages: int = 20,
+) -> tuple[str, List[Dict[str, Any]]]:
     parts: List[str] = []
+    truncated_files: List[Dict[str, Any]] = []
     for f in files:
         p = pathlib.Path(f).expanduser().resolve()
         if not p.exists():
             parts.append(f"--- {p.name}: [Not found] ---")
             continue
+        pdf_page_capped = False
         if p.suffix.lower() == ".pdf":
             import fitz
 
             doc = fitz.open(str(p))
-            txt = "\n".join(page.get_text("text").strip() for page in doc[:8])
+            total_pages = len(doc)
+            selected_txt = "\n".join(
+                page.get_text("text").strip() for page in doc[: max(1, max_pdf_pages)]
+            )
+            if total_pages > max_pdf_pages:
+                pdf_page_capped = True
+                original_chars = len(
+                    "\n".join(page.get_text("text").strip() for page in doc)
+                )
+            else:
+                original_chars = len(selected_txt)
+            txt = selected_txt
             doc.close()
         elif p.suffix.lower() == ".docx":
             import docx
 
             doc = docx.Document(str(p))
             txt = "\n".join(para.text for para in doc.paragraphs)
+            original_chars = len(txt)
         else:
             txt = p.read_text(encoding="utf-8", errors="replace")
-        parts.append(f"--- File: {p.name} ---\n{txt[:12000]}")
-    return "\n\n".join(parts)
+            original_chars = len(txt)
+        kept = txt[:max_chars]
+        if original_chars > max_chars or pdf_page_capped:
+            truncated_files.append(
+                {
+                    "file": p.name,
+                    "original_chars": original_chars,
+                    "kept_chars": len(kept),
+                }
+            )
+        parts.append(f"--- File: {p.name} ---\n{kept}")
+    return "\n\n".join(parts), truncated_files
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -315,7 +345,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             response_format=resp_fmt,
         )
     elif args.command == "sensitive":
-        excerpts = _read_local_files_for_sensitive(args.files) if args.files else ""
+        excerpts, truncated_files = (
+            _read_local_files_for_sensitive(args.files, max_chars=args.max_chars)
+            if args.files
+            else ("", [])
+        )
         full_prompt = f"{args.prompt}\n\n{excerpts}".strip()
         out = chat_local(
             full_prompt,
@@ -326,6 +360,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             temperature=0.2,
         )
         out["sensitive_isolated"] = True
+        out["truncated_files"] = truncated_files
     elif args.command == "rag":
         store = CpuRagStore(cfg)
         if args.rag_cmd == "index":
@@ -389,6 +424,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             args.question,
             start_page=args.start_page,
             end_page=args.end_page,
+            max_chars=args.max_chars,
             use_vision=args.vision,
             track_override=args.track,
             think=True if args.think else None,

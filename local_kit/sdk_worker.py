@@ -82,7 +82,7 @@ KOREAN_APP_MD_RE = re.compile(r"(?:지원서_|통합프로필).*\.md$", re.IGNOR
 
 _WATCH_SKIP_DIRS = {".git", ".lk_state", "node_modules", "__pycache__"}
 _WATCH_EXTENSIONS = {".md", ".pdf", ".docx"}
-_MAX_EXTRACT_CHARS_PER_FILE = 12000
+_MAX_EXTRACT_CHARS_PER_FILE = 60000
 _DEFAULT_TRACK = "basalt-2.65"
 
 
@@ -172,7 +172,7 @@ def _read_file_text(path: pathlib.Path, max_chars: Optional[int] = None) -> str:
 def read_local_extract_inputs(files: Sequence[str] | None) -> str:
     """Read local `.md`, `.txt`, `.pdf` (fitz), `.docx` (python-docx) files.
 
-    Each file is capped at 12,000 characters before being included.
+    Each file is capped at 60,000 characters before being included.
     """
     parts: List[str] = []
     for raw in files or []:
